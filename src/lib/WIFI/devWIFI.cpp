@@ -27,6 +27,7 @@
 #include <ESPAsyncWebServer.h>
 
 #include "common.h"
+#include "RxRadioMode.h"
 #include "rxtx_intf.h"
 #include "POWERMGNT.h"
 #include "FHSS.h"
@@ -42,9 +43,15 @@
 #if defined(TARGET_RX) && defined(PLATFORM_ESP32)
 #include "devVTXSPI.h"
 #endif
+
 #if defined(WMEXTENSION) && defined(WMESCAPE32) && defined(PLATFORM_ESP32) && defined(TARGET_RX)
 #include "../../src/rx-serial/SerialESCape32.h"
 #endif
+#if defined(WMEXTENSION) && defined(WMESPNOW) && defined(TARGET_RX)
+#include "OTA.h"
+#include "../../src/rx_espnow.h"
+#endif
+
 #include "WebContent.h"
 
 #include "config.h"
@@ -116,14 +123,19 @@ void stopRadioForWifi()
 {
 #if defined(TARGET_RX)
   if (connectionState < FAILURE_STATES && connectionState != wifiUpdate) {
-    hwTimer::stop();
+    const bool rfEnabled = isRadioEnabled();
+    if (rfEnabled)
+      hwTimer::stop();
 #if defined(PLATFORM_ESP32)
     disableVTxSpi();
 #endif
-    POWERMGNT::setPower(MinPower);
+    if (rfEnabled)
+      POWERMGNT::setPower(MinPower);
     setConnectionState(wifiUpdate);
-    DBGLN("Stopping Radio");
-    Radio.End();
+    if (rfEnabled) {
+      DBGLN("Stopping Radio");
+      Radio.End();
+    }
 #if defined(WMEXTENSION) && defined(WMESCAPE32) && defined(PLATFORM_ESP32) && defined(WMESCAPE32_USE_SIMULTANEOUSLY)
     reconfigureSerials = true;
 #endif
@@ -163,6 +175,17 @@ void setWifiUpdateMode()
 // configured over WiFi.
 void setWifiUpdateModeLinkActive()
 {
+#if defined(WMEXTENSION) && defined(WMESPNOW)
+  if (EspNowConnector::enabled()) {
+    // The updater can change the Wi-Fi channel and must not interrupt an armed ESP-NOW link.
+    if (isArmed) {
+      DBGLN("WiFi update unavailable while ESP-NOW is armed");
+      return;
+    }
+    setWifiUpdateMode();
+    return;
+  }
+#endif
   InBindingMode = false;
   wifiModeActive = true;
   devicesTriggerEvent(EVENT_CONNECTION_CHANGED);
@@ -476,6 +499,11 @@ static void GetGpsStatus(AsyncWebServerRequest *request)
 static void GetConfiguration(AsyncWebServerRequest *request)
 {
   const bool exportMode = request->hasArg("export");
+  if (exportMode && rxRadioMode == RxRadioMode::Invalid)
+  {
+    request->send(409, "text/plain", "RF hardware is incompletely configured; correct the hardware layout and reboot");
+    return;
+  }
   auto *response = new AsyncJsonResponse();
   const auto json = response->getRoot();
 
@@ -998,7 +1026,6 @@ static void WebUpdateHandleNotFound(AsyncWebServerRequest *request)
 }
 
 static void corsPreflightResponse(AsyncWebServerRequest *request) {
-  DBGLN("corsPreflightResponse");
   AsyncWebServerResponse *response = request->beginResponse(204, "text/plain");
   request->send(response);
 }
@@ -1506,7 +1533,8 @@ static void startServices()
   server.on("/update", HTTP_OPTIONS, corsPreflightResponse);
   server.on("/forceupdate", WebUploadForceUpdateHandler);
   server.on("/forceupdate", HTTP_OPTIONS, corsPreflightResponse);
-  server.on("/cw", HandleContinuousWave);
+  if (isRadioEnabled())
+    server.on("/cw", HandleContinuousWave);
 
 #if defined(WMEXTENSION) && defined(WMESCAPE32) && defined(PLATFORM_ESP32) && defined(TARGET_RX)
   server.on("/ESCape32Upload", HTTP_POST, ESCape32UploadResponseHandler, ESCape32UploadDataHandler);
@@ -1542,8 +1570,10 @@ static void startServices()
   #endif
 
   #if defined(RADIO_LR1121)
-    server.on("/lr1121", HTTP_OPTIONS, corsPreflightResponse);
-    addLR1121Handlers(server);
+    if (isRadioEnabled()) {
+      server.on("/lr1121", HTTP_OPTIONS, corsPreflightResponse);
+      addLR1121Handlers(server);
+    }
   #endif
 
   #if defined(TARGET_RX)
@@ -1692,6 +1722,11 @@ static int event()
   if (connectionState == wifiUpdate || connectionState > FAILURE_STATES || wifiModeActive)
   {
     if (!wifiStarted) {
+#if defined(WMEXTENSION) && defined(WMESPNOW) && defined(TARGET_RX)
+      // The ESP-NOW device releases Wi-Fi on its own core after the mode change.
+      if (!espNow.stopped())
+        return 2;
+#endif
       startWiFi(millis());
       return DURATION_IMMEDIATELY;
     }
@@ -1721,6 +1756,11 @@ static int timeout()
     // No need to run balls-to-the-wall
     return 2;
   }
+
+#if defined(WMEXTENSION) && defined(WMESPNOW) && defined(TARGET_RX)
+  if (connectionState == wifiUpdate || connectionState > FAILURE_STATES)
+    return event();
+#endif
 
   #if defined(TARGET_TX)
   // if webupdate was requested before or .wifi_auto_on_interval has elapsed but uart is not detected
