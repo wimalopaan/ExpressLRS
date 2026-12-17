@@ -422,7 +422,13 @@ void test_nonextended_telemetry_and_rc_failsafe()
     telemetry.data[1] = 12;
     telemetry.data[2] = CRSF_FRAMETYPE_LINK_STATISTICS;
     EspNowProtocol::updateCrc(telemetry);
-    enqueue(master, telemetry);
+#if defined(WMESPNOW_TELEMETRY_BROADCAST)
+    constexpr unsigned expectedDownlink = 1;
+#else
+    constexpr unsigned expectedDownlink = 0;
+#endif
+    TEST_ASSERT_EQUAL(expectedDownlink != 0, master.enqueue(telemetry.data.data(), telemetry.size));
+    enqueue(slaves[0], telemetry);
     master.setChannels(rcFrame(), false);
     auto routed = rcFrame();
     routed.data[3] = 42;
@@ -431,7 +437,8 @@ void test_nonextended_telemetry_and_rc_failsafe()
     run(EspNowProtocol::RcTimeoutUs + 30000);
     TEST_ASSERT_FALSE(slaves[0].connected(timeUs));
     TEST_ASSERT_EQUAL_UINT(0, countFrames(1, CRSF_FRAMETYPE_RC_CHANNELS_PACKED));
-    TEST_ASSERT_EQUAL_UINT(1, countFrames(1, CRSF_FRAMETYPE_LINK_STATISTICS));
+    TEST_ASSERT_EQUAL_UINT(expectedDownlink, countFrames(1, CRSF_FRAMETYPE_LINK_STATISTICS));
+    TEST_ASSERT_EQUAL_UINT(1, countFrames(0, CRSF_FRAMETYPE_LINK_STATISTICS));
     const uint8_t slot = slaves[0].assignedSlot();
     TEST_ASSERT_LESS_THAN_UINT8(EspNowProtocol::MaxSlaves, slot);
     TEST_ASSERT_EQUAL_UINT8_ARRAY(SlaveMacs[0].data(), master.peerMac(slot).data(), 6);
