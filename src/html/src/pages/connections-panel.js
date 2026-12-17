@@ -168,7 +168,7 @@ class ConnectionsPanel extends LitElement {
         const htmlFields = []
         elrsState.config.pwm.forEach((item, index) => {
             const failsafe = (item.config & 2047) + 476; // 11 bits
-            const ch = (item.config >> 11) & 15; // 4 bits
+            const ch = ((item.config >> 11) & 15) | (((item.config >> 25) & 1) << 4)
             const inv = (item.config >> 15) & 1
             const mode = pwmModeFromConfig(item.config) // 5 bits
             const stretch = (item.config >> 20) & 1
@@ -189,7 +189,7 @@ class ConnectionsPanel extends LitElement {
             }
             modes.push(features & 4 ? 'I2C SCL' : undefined)
             modes.push(features & 8 ? 'I2C SDA' : undefined)
-            modes.push(undefined)  // true PWM (not yet supported)
+            modes.push(mode === 13 ? 'Disabled' : undefined)
             modes.push(features & 32 ? 'Serial2 RX' : undefined)
             modes.push(features & 64 ? 'Serial2 TX' : undefined)
             modes.push(features & 128 ? 'Serial3 RX' : undefined)
@@ -278,7 +278,7 @@ class ConnectionsPanel extends LitElement {
             if (normalizeFields) failsafeField.value = failsafe
             let failsafeMode = failsafeModeField.value
 
-            const raw = (failsafeMode << 22) | (stretch << 20) | pwmModeToConfig(mode) | (invert << 15) | (inChannel << 11) | (failsafe - 476)
+            const raw = (((inChannel >> 4) & 1) << 25) | (failsafeMode << 22) | (stretch << 20) | pwmModeToConfig(mode) | (invert << 15) | ((inChannel & 15) << 11) | (failsafe - 476)
             // console.log(`PWM ${ch} mode=${mode} input=${inChannel} fs=${failsafe} fsmode=${failsafeMode} inv=${invert} stretch=${stretch} raw=${raw}`)
             outData.push(raw)
             ++ch

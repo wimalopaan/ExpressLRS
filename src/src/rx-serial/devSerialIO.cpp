@@ -161,6 +161,12 @@ static int event(devserial_ctx_t *ctx)
 
     if (connectionState == wifiUpdate)
     {
+#if defined(WMEXTENSION) && defined(WMESCAPE32) && defined(PLATFORM_ESP32)
+        if (ctx->port != nullptr && ctx->protocol == PROTOCOL_SERIAL1_ESCAPE32 && *(ctx->io) != nullptr)
+        {
+            return DURATION_IMMEDIATELY;
+        }
+#endif
         return DURATION_NEVER;
     }
     if (restartTimeout || (wifiModeActive && *(ctx->io) != nullptr && (*(ctx->io))->sendImmediateRC()))
@@ -266,12 +272,18 @@ static bool confirmFrameAvailable(devserial_ctx_t *ctx)
     return retVal;
 }
 
+#if defined(WMEXTENSION)
+static constexpr unsigned serialChannelCount = CRSF_NUM_CHANNELS + CRSF_EXTRA_CHANNELS;
+#else
+static constexpr unsigned serialChannelCount = CRSF_NUM_CHANNELS;
+#endif
+
 static void copyChannelData(uint32_t *localChannelData)
 {
     // Copy the current ChannelData to a local buffer as we don't know how many accesses
     // there will be to each channel slot in the array, and the global buffer may be updated
     // in-between access to each channel slot.
-    for (unsigned i = 0; i < CRSF_NUM_CHANNELS; i++)
+    for (unsigned i = 0; i < serialChannelCount; i++)
     {
         const uint32_t crsfVal = ChannelData[i];
         localChannelData[i] = (crsfVal == CRSF_CHANNEL_VALUE_UNSET) ? CRSF_CHANNEL_VALUE_EXT_MIN : crsfVal;
@@ -333,7 +345,7 @@ void sendImmediateRC()
         return;
     }
 
-    WORD_ALIGNED_ATTR uint32_t localChannelData[CRSF_NUM_CHANNELS];
+    WORD_ALIGNED_ATTR uint32_t localChannelData[serialChannelCount];
     copyChannelData(localChannelData);
 
     for (auto &ctx : serialCtx)
@@ -371,7 +383,7 @@ static int timeout(devserial_ctx_t *ctx)
         return DURATION_NEVER;
     }
 
-    WORD_ALIGNED_ATTR uint32_t localChannelData[CRSF_NUM_CHANNELS];
+    WORD_ALIGNED_ATTR uint32_t localChannelData[serialChannelCount];
     return sendRCData(ctx, localChannelData, true);
 }
 
@@ -379,12 +391,18 @@ template<int N> static int startN() { return start(&serialCtx[N]); }
 template<int N> static int eventN() { return event(&serialCtx[N]); }
 template<int N> static int timeoutN() { return timeout(&serialCtx[N]); }
 
+#if defined(WMEXTENSION) && defined(WMESCAPE32) && defined(WMESCAPE32_USE_SIMULTANEOUSLY)
+static constexpr uint32_t runtimeSerialEvent = EVENT_RUNTIME_RECONFIGURE_SERIAL;
+#else
+static constexpr uint32_t runtimeSerialEvent = 0;
+#endif
+
 #define SERIAL_DEVICE(N) { \
     .initialize = nullptr, \
     .start = startN<N>, \
     .event = eventN<N>, \
     .timeout = timeoutN<N>, \
-    .subscribe = EVENT_CONNECTION_CHANGED | EVENT_CONFIG_MODEL_CHANGED | EVENT_CONFIG_SERIAL_CHANGE | EVENT_CONFIG_PWM_CHANGE \
+    .subscribe = EVENT_CONNECTION_CHANGED | EVENT_CONFIG_MODEL_CHANGED | EVENT_CONFIG_SERIAL_CHANGE | EVENT_CONFIG_PWM_CHANGE | runtimeSerialEvent \
 }
 
 device_t Serial0_device = SERIAL_DEVICE(SERIAL0_CTX);

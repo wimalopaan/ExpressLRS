@@ -13,6 +13,14 @@
 #include "SerialSUMD.h"
 #include "SerialTramp.h"
 
+#if defined(WMEXTENSION) && defined(WMESCAPE32)
+#include "SerialESCape32.h"
+#include <hal/gpio_hal.h>
+
+std::array<ESCape32Status, 2> escape32_status{};
+std::array<SerialEventFlags, 2> serial_events{};
+#endif
+
 SecondarySerial serial1Port(Serial1, 1, "Serial2", somSerial1RX, somSerial1TX,
                             HARDWARE_serial1_rx, HARDWARE_serial1_tx, &RxConfig::GetSerial1Protocol);
 #if defined(HAS_SERIAL3)
@@ -86,7 +94,11 @@ SerialIO *SecondarySerial::startProtocol(eSerial1Protocol protocol, int8_t rxPin
             return new SerialSBUS(uart, uart);
         case PROTOCOL_SERIAL1_SUMD:
             uart.begin(115200, SERIAL_8N1, UNDEF_PIN, txPin, false);
+#if defined(WMEXTENSION)
+            return new SerialSUMD3(uart, uart);
+#else
             return new SerialSUMD(uart, uart);
+#endif
         case PROTOCOL_SERIAL1_HOTT_TLM:
             uart.begin(19200, SERIAL_8N2, rxPin, txPin, false);
             return new SerialHoTT_TLM(uart, uart, txPin, uartNum);
@@ -106,6 +118,24 @@ SerialIO *SecondarySerial::startProtocol(eSerial1Protocol protocol, int8_t rxPin
         case PROTOCOL_SERIAL1_SCORPION_TLM:
             uart.begin(38400, SERIAL_8N1, rxPin, txPin, false);
             return new SerialScorpion_TLM(uart, uart);
+#if defined(WMEXTENSION) && defined(WMESCAPE32)
+        case PROTOCOL_SERIAL1_ESCAPE32:
+        {
+#if !defined(WMESCAPE32_USE_SIMULTANEOUSLY)
+            if (escape32_status[0].attached || escape32_status[1].attached)
+            {
+                DBGLN("%s: ESCape32 is already active on another UART", name);
+                return nullptr;
+            }
+#endif
+            uart.begin(38400, SERIAL_8N1, txPin, txPin, false);
+            uart.setMode(UART_MODE_RS485_HALF_DUPLEX);
+            static constexpr gpio_hal_context_t gpio = {GPIO_HAL_GET_HW(GPIO_PORT_0)};
+            gpio_hal_od_enable(&gpio, (gpio_num_t)txPin);
+            gpio_pullup_en((gpio_num_t)txPin);
+            return new SerialESCape32(uart, uart, escape32_status[uartNum - 1], serial_events[uartNum - 1], uartNum);
+        }
+#endif
         default:
             return nullptr;
     }

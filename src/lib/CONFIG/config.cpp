@@ -249,6 +249,21 @@ void TxConfig::Load()
             m_config.backpackTlmMode = value8;
     }
 
+#if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
+    tx_config_t::analog_calibration_t values;
+    size_t l = sizeof(m_config.calibration);
+    if (nvs_get_blob(handle, "calibration", &values, &l) == ESP_OK) {
+        DBGLN("calib ok %u", l);
+        for(uint8_t i = 0; i < MAX_ADC_CHANNELS; ++i) {
+            m_config.calibration.channels[i] = values.channels[i];
+        }
+        m_config.calibration.vbat = values.vbat;
+    }
+    else {
+        DBGLN("calib NOK");
+    }
+#endif
+    
     for(unsigned i=0; i<CONFIG_TX_MODEL_CNT; i++)
     {
         char model[10] = "model";
@@ -478,6 +493,18 @@ TxConfig::Commit()
     {
         nvs_set_u32(handle, "tx_version", m_config.version);
     }
+#if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
+    if (m_modified & EVENT_CONFIG_CALIBRATION_CHANGED) {
+        const size_t l = sizeof(m_config.calibration);
+        esp_err_t r = nvs_set_blob(handle, "calibration", &m_config.calibration, l);
+        if (r != ESP_OK) {
+            DBGLN("set blob FAILED");
+        }
+        else {
+            DBGLN("set blob OK: %u", l);
+        }
+    }
+#endif
     nvs_commit(handle);
 #else
     // Write the struct to eeprom
@@ -869,6 +896,35 @@ void RxConfig::Load()
         CheckUpdateFlashedUid(false);
         return;
     }
+
+#if defined(WMEXTENSION)
+    if (version == 11)
+    {
+        // Stock and WM v11 use bit 24 for different fields. Do not drive an
+        // ambiguous pin until its mode and input are selected again.
+        for (unsigned ch = 0; ch < PWM_MAX_CHANNELS; ++ch)
+        {
+            auto &pwm = m_config.pwmChannels[ch];
+            if (pwm.raw & (3U << 24))
+            {
+                pwm.val.inputChannel = uint32_t(pwm.val.inputChannel) & 0x0f;
+                pwm.setMode(somPwm);
+            }
+        }
+#if defined(HAS_SERIAL3)
+        // Legacy WM ESCape32 and upstream Scorpion both used protocol 12.
+        if (m_config.serial2Protocol == PROTOCOL_SERIAL1_SCORPION_TLM)
+        {
+            m_config.serial2Protocol = PROTOCOL_SERIAL1_OFF;
+        }
+#endif
+        m_config.version = RX_CONFIG_VERSION | RX_CONFIG_MAGIC;
+        m_modified = EVENT_CONFIG_MODEL_CHANGED;
+        Commit();
+        CheckUpdateFlashedUid(false);
+        return;
+    }
+#endif
 
     // Can't upgrade from version <4, or when flashing a previous version, just use defaults.
     if (version < 4 || version > RX_CONFIG_VERSION)
@@ -1412,6 +1468,18 @@ void RxConfig::SetSerialProtocol(eSerialProtocol serialProtocol)
 }
 
 #if defined(PLATFORM_ESP32)
+# if defined(WMEXTENSION)
+void RxConfig::SetSerial1Protocol(eSerial1Protocol serialProtocol, bool event)
+{
+    if (m_config.serial1Protocol != serialProtocol)
+    {
+        m_config.serial1Protocol = serialProtocol;
+        if (event) {
+            m_modified |= EVENT_CONFIG_SERIAL_CHANGE;
+        }
+    }
+}
+# else
 void RxConfig::SetSerial1Protocol(eSerial1Protocol serialProtocol)
 {
     if (m_config.serial1Protocol != serialProtocol)
@@ -1423,14 +1491,22 @@ void RxConfig::SetSerial1Protocol(eSerial1Protocol serialProtocol)
 #endif
 
 #if defined(HAS_SERIAL3)
+#if defined(WMEXTENSION)
+void RxConfig::SetSerial2Protocol(eSerial1Protocol serialProtocol, bool event)
+#else
 void RxConfig::SetSerial2Protocol(eSerial1Protocol serialProtocol)
+#endif
 {
     if (m_config.serial2Protocol != serialProtocol)
     {
         m_config.serial2Protocol = serialProtocol;
+#if defined(WMEXTENSION)
+        if (event)
+#endif
         m_modified |= EVENT_CONFIG_SERIAL_CHANGE;
     }
 }
+#endif
 #endif
 
 void RxConfig::SetTeamraceChannel(uint8_t teamraceChannel)

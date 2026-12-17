@@ -30,6 +30,10 @@
 #include "rx-serial/SerialGPS.h"
 #include "rx-serial/SecondarySerial.h"
 
+#if defined(WMEXTENSION) && defined(WMESCAPE32) && defined(PLATFORM_ESP32)
+# include "rx-serial/SerialESCape32.h"
+#endif
+
 #include "devAnalogVbat.h"
 #include "devBaro.h"
 #include "devButton.h"
@@ -50,6 +54,10 @@
 #include "devMSPVTX.h"
 #include "devThermal.h"
 #include "esp_task_wdt.h"
+#endif
+
+#if defined(WMEXTENSION)
+#include "rx_wmextension.h"
 #endif
 
 //
@@ -125,6 +133,7 @@ SerialIO *serialIO = nullptr;
 // serialIO when it is a SerialMavlink, else nullptr. The TX can switch the protocol to MAVLink on a
 // receiver with no serial port (serialIO is then a SerialNOOP), so casting serialIO is not safe
 static SerialMavlink *serialMavlink = nullptr;
+
 
 #define SERIAL_PROTOCOL_RX Serial
 
@@ -1504,7 +1513,11 @@ static void setupSerial()
     }
     else if (sumdSerialOutput)
     {
+#if defined(WMEXTENSION)
+        serialIO = new SerialSUMD3(SERIAL_PROTOCOL_TX, SERIAL_PROTOCOL_RX);
+#else 
         serialIO = new SerialSUMD(SERIAL_PROTOCOL_TX, SERIAL_PROTOCOL_RX);
+#endif
     }
     else if (mavlinkSerialOutput)
     {
@@ -2070,7 +2083,9 @@ void setup()
         setupConfigAndPocCheck();
         setupTarget();
         crsfRouter.addEndpoint(&crsfReceiver);
+
         crsfRouter.addConnector(&otaConnector);
+        
         setupSerial();
 #if defined(PLATFORM_ESP32)
         serial1Port.setup();
@@ -2088,6 +2103,7 @@ void setup()
 
         setupRadio();
 
+        
         if (connectionState != radioFailed)
         {
             // RFnoiseFloor = MeasureNoiseFloor(); //TODO move MeasureNoiseFloor to driver libs
@@ -2107,6 +2123,7 @@ void setup()
     // setup() eats up some of this time, which can cause the first mode connection to fail.
     // Resetting the time here give the first mode a better chance of connection.
     RFmodeLastCycled = millis();
+
 }
 
 #if defined(PLATFORM_ESP32_C3)
@@ -2132,10 +2149,30 @@ void loop()
     CheckConfigChangePending();
     executeDeferredFunction(micros());
 
+#if defined(WMEXTENSION) && defined(WMESCAPE32) && defined(PLATFORM_ESP32) && defined(WMESCAPE32_USE_SIMULTANEOUSLY)
+    if (connectionState == wifiUpdate && reconfigureSerials)
+    {
+        reconfigureSerials = false;
+        if (config.GetSerial1Protocol() == PROTOCOL_SERIAL1_CRSF)
+        {
+            config.SetSerial1Protocol(PROTOCOL_SERIAL1_ESCAPE32, false);
+        }
+#if defined(HAS_SERIAL3)
+        if (config.GetSerial2Protocol() == PROTOCOL_SERIAL1_CRSF)
+        {
+            config.SetSerial2Protocol(PROTOCOL_SERIAL1_ESCAPE32, false);
+        }
+#endif
+        devicesTriggerEvent(EVENT_RUNTIME_RECONFIGURE_SERIAL);
+    }
+#endif
+    
     if (connectionState > MODE_STATES)
     {
         return;
     }
+    
+    
 
     if ((connectionState != disconnected) && (ExpressLRS_currAirRate_Modparams->index != ExpressLRS_nextAirRateIndex)) // forced change
     {

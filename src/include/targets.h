@@ -9,6 +9,13 @@
 
 #define UNDEF_PIN (-1)
 
+#if defined(TARGET_RX) && defined(WMRXTX_ANALOG)
+#error "WMRXTX_ANALOG is only allowed for TARGET_TX"
+#endif
+#if defined(WMRXTX_ANALOG) && defined(WMRELAY)
+#error "WMRXTX_ANALOG and WMRELAY can not be combined"
+#endif
+
 /// General Features ///
 #define LED_MAX_BRIGHTNESS 50 //0..255 for max led brightness
 

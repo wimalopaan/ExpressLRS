@@ -11,7 +11,9 @@
 // rx_config_pwm_t is only declared for receivers. Its dependencies are included above,
 // without TARGET_RX, as the native build expects
 #define TARGET_RX 1
+#define WMEXTENSION 1
 #include "config.h"
+#undef WMEXTENSION
 #undef TARGET_RX
 
 static_assert(sizeof(rx_config_pwm_t) == sizeof(uint32_t), "rx_config_pwm_t must stay 32 bits");
@@ -76,6 +78,21 @@ void test_raw_with_bit24_clear_reads_back_unchanged()
     }
 }
 
+void test_extended_input_and_serial3_mode_round_trip_independently()
+{
+    rx_config_pwm_t pwm{};
+    pwm.val.inputChannel = 31;
+    pwm.setMode(somSerial2TX);
+    TEST_ASSERT_EQUAL_HEX32((15U << 11) | (1U << 16) | (3U << 24), pwm.raw);
+
+    pwm.val.inputChannel = 15;
+    TEST_ASSERT_EQUAL_UINT8(somSerial2TX, pwm.getMode());
+    pwm.val.inputChannel = 31;
+    pwm.setMode(som50Hz);
+    TEST_ASSERT_EQUAL_UINT8(31, uint32_t(pwm.val.inputChannel));
+    TEST_ASSERT_EQUAL_HEX32((15U << 11) | (1U << 25), pwm.raw);
+}
+
 int main(int argc, char **argv)
 {
     (void)argc;
@@ -84,5 +101,6 @@ int main(int argc, char **argv)
     RUN_TEST(test_mode_round_trips_all_modes);
     RUN_TEST(test_mode_bit_positions_match_web_ui);
     RUN_TEST(test_raw_with_bit24_clear_reads_back_unchanged);
+    RUN_TEST(test_extended_input_and_serial3_mode_round_trip_independently);
     return UNITY_END();
 }
