@@ -130,6 +130,10 @@ void EspNowConnector::poll()
         if (uint32_t(millis() - lastStartAttempt) >= 1000)
             start();
         return;
+    case State::Recovering:
+        if (uint32_t(millis() - lastStartAttempt) >= 1000)
+            recoverRadio();
+        return;
     case State::Ready:
         if (connectionState > MODE_STATES)
             return;
@@ -141,6 +145,16 @@ void EspNowConnector::poll()
         if (uidChanged())
             applyUidChange();
         processQueuedEvents();
+        if (link.sendTimedOut(micros()))
+        {
+            ERRLN("ESP-NOW send completion timed out; restarting radio and discarding queued frames");
+            state = State::Recovering;
+            link.reset(uid, mac, EspNowRadio::newSession(), micros());
+            updateConnection(micros());
+            radio.stop();
+            recoverRadio();
+            return;
+        }
         tick();
         return;
     }
@@ -155,6 +169,8 @@ void EspNowConnector::onDeviceEvent()
         stop();
         return;
     }
+    if (state == State::Recovering)
+        return;
     if (InBindingMode || !config.GetIsBound())
     {
         if (running())
@@ -198,6 +214,15 @@ void EspNowConnector::waitForBinding()
     lastStartAttempt = millis();
     link.reset(uid, mac, EspNowRadio::newSession(), micros());
     updateConnection(micros());
+}
+
+void EspNowConnector::recoverRadio()
+{
+    // Send callbacks carry no transaction ID. Stop Wi-Fi before accepting callbacks for a new session.
+    const bool poweredOff = radio.powerOff();
+    lastStartAttempt = millis();
+    if (poweredOff)
+        state = State::WaitingToStart;
 }
 
 bool EspNowConnector::uidChanged() const

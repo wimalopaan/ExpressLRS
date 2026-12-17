@@ -10,6 +10,7 @@ public:
 
     bool start(EspNowProtocol::Mac &mac, const ReceiveCallback receive, const SentCallback sent);
     void stop();
+    bool powerOff();
     // Success means queued; SentCallback reports completion.
     bool send(EspNowProtocol::Packet &packet);
     void removePeer(const EspNowProtocol::Mac &peer);

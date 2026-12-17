@@ -21,6 +21,10 @@ public:
     {
         return awaitingSend;
     }
+    bool sendTimedOut(const uint32_t now) const
+    {
+        return sending() && uint32_t(now - sendStarted) >= EspNowProtocol::SendCompletionTimeoutUs;
+    }
     const EspNowProtocol::Mac &peerMac(const uint8_t index) const
     {
         return peers[index].mac;
@@ -68,6 +72,7 @@ private:
     uint16_t sequence = 0;
     uint32_t session = 0;
     uint32_t lastCycle = 0;
+    uint32_t sendStarted = 0;
     uint32_t waitStart = 0; // Reference time of the current phase wait.
     uint32_t errorCount = 0;
 

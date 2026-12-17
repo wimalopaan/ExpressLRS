@@ -133,6 +133,14 @@ void EspNowRadio::stop()
         ERRLN("ESP-NOW deinit failed");
 }
 
+bool EspNowRadio::powerOff()
+{
+    if (WiFi.mode(WIFI_OFF) && WiFi.getMode() == WIFI_OFF)
+        return true;
+    ERRLN("ESP-NOW Wi-Fi stop failed");
+    return false;
+}
+
 bool EspNowRadio::ensurePeer(const EspNowProtocol::Mac &peer)
 {
     auto address = peer;

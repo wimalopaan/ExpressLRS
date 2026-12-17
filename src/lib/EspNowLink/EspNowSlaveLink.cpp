@@ -75,6 +75,7 @@ bool EspNowSlaveLink::tick(const uint32_t now, Packet &packet)
         return false;
     responseSent = true;
     packet.destination = slot == NoSlot ? Broadcast : master;
+    sendStarted = now;
     beginPacket(packet);
     if (slot != NoSlot)
         appendQueued(packet);
