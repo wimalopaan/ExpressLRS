@@ -102,11 +102,18 @@ void EspNowSlaveLink::sent(const uint32_t, const bool success)
     pendingFrames = 0;
 }
 
-void EspNowSlaveLink::acceptFrames(const Span<const uint8_t> frames)
+void EspNowSlaveLink::acceptFrames(const PacketView &packet)
 {
-    forEachFrame(frames, [this](Frame &frame) {
-        if (frame.data[2] == CRSF_FRAMETYPE_RC_CHANNELS_PACKED && !channelsValid)
-            return;
+    bool first = true;
+    forEachFrame(packet.frames, [this, &packet, &first](Frame &frame) {
+        const bool leadingFrame = first;
+        first = false;
+        if (frame.data[2] == CRSF_FRAMETYPE_RC_CHANNELS_PACKED)
+        {
+            if (!leadingFrame || !channelsValid)
+                return;
+            frame.channelMask = packet.channelMask;
+        }
         if (!unaliasDestination(frame, slot))
             return;
         if (!incoming.push(frame))
@@ -156,7 +163,7 @@ bool EspNowSlaveLink::receive(const Mac &source, const uint8_t *const data, cons
     {
         lastCycle = receivedAt;
         channelsValid = packet.channelsValid;
-        acceptFrames(packet.frames);
+        acceptFrames(packet);
     }
     return true;
 }

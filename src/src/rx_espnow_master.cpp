@@ -9,6 +9,8 @@
 
 static_assert(EspNowProtocol::RcChannels == CRSF_NUM_CHANNELS, "RC channel count mismatch");
 
+extern int8_t SwitchModePending;
+
 bool EspNowConnector::enabled()
 {
     return true;
@@ -26,7 +28,16 @@ bool EspNowConnector::initialize()
 
 void EspNowConnector::prepareTick()
 {
-    link.setChannels(EspNowProtocol::packChannels(ChannelData, isArmed), connectionState == connected && connectionHasModelMatch);
+    uint32_t channels[EspNowProtocol::RcChannels];
+    bool valid = connectionState == connected && connectionHasModelMatch && !SwitchModePending;
+    const unsigned requiredChannels = OtaNumChannels;
+    for (unsigned i = 0; i < EspNowProtocol::RcChannels; ++i)
+    {
+        channels[i] = (i < requiredChannels || i == 13) ? ChannelData[i] : CRSF_CHANNEL_VALUE_UNSET;
+        if (i < requiredChannels && channels[i] == CRSF_CHANNEL_VALUE_UNSET)
+            valid = false;
+    }
+    link.setChannels(EspNowProtocol::packChannels(channels, isArmed), valid);
 }
 
 void EspNowConnector::deliver(EspNowProtocol::Frame &frame)

@@ -52,6 +52,7 @@ bool EspNowConnector::initialize()
     ExpressLRS_currAirRate_RFperfParams = get_elrs_RFperfParams(index);
     // Without an RF link only the metadata for 16-channel serial/PWM output is needed.
     OtaUpdateSerializers(smHybridOr16ch, OTA8_PACKET_SIZE);
+    ChannelDataReset();
     return true;
 }
 

@@ -8,6 +8,9 @@
 #include "crsf_protocol.h"
 #include "logging.h"
 #include "rxtx_intf.h"
+#if defined(WMEXTENSION) && defined(WMESPNOW) && defined(WMESPNOW_SLAVE)
+#include "RxRadioMode.h"
+#endif
 
 #if defined(PLATFORM_ESP32)
 #include <driver/periph_ctrl.h>
@@ -215,7 +218,11 @@ static uint32_t inputChannelsInCurrentMode()
     uint32_t channels = 0;
     for (uint8_t ch = 0; ch < CRSF_NUM_CHANNELS; ++ch)
     {
-        if (OtaIsChannelInCurrentMode(ch))
+        if (
+#if defined(WMEXTENSION) && defined(WMESPNOW) && defined(WMESPNOW_SLAVE)
+            isEspNowSlaveMode() ? ChannelData[ch] != CRSF_CHANNEL_VALUE_UNSET :
+#endif
+            OtaIsChannelInCurrentMode(ch))
         {
             channels |= 1U << ch;
         }
