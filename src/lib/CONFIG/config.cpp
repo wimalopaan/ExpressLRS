@@ -904,11 +904,13 @@ void RxConfig::Load()
         // ambiguous pin until its mode and input are selected again.
         for (unsigned ch = 0; ch < PWM_MAX_CHANNELS; ++ch)
         {
-            auto &pwm = m_config.pwmChannels[ch];
+            rx_config_pwm_t pwm;
+            pwm.raw = m_config.pwmChannels[ch].raw;
             if (pwm.raw & (3U << 24))
             {
                 pwm.val.inputChannel = uint32_t(pwm.val.inputChannel) & 0x0f;
                 pwm.setMode(somPwm);
+                m_config.pwmChannels[ch].raw = pwm.raw;
             }
         }
 #if defined(HAS_SERIAL3)
