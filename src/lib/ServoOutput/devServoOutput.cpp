@@ -12,6 +12,12 @@
 #if defined(PLATFORM_ESP32)
 #include <driver/periph_ctrl.h>
 #endif
+#if defined(WMEXTENSION) && defined(TARGET_RX)
+#include "../../src/rx_wmextension.h"
+#include "RXEndpoint.h"
+static bool mswState[PWM_MAX_CHANNELS];
+extern RXEndpoint crsfReceiver;
+#endif
 
 static int8_t servoPins[PWM_MAX_CHANNELS];
 static pwm_channel_t pwmChannels[PWM_MAX_CHANNELS];
@@ -130,6 +136,10 @@ static void servoWriteDshot(eServoOutputMode chMode, uint8_t ch, uint16_t us)
 #endif /* PLATFORM_ESP32 */
 }
 
+#if defined(WMEXTENSION) && defined(TARGET_RX)
+static bool servoWriteFailsafe = false; // set while servosFailsafe() writes the outputs
+#endif
+
 static void servoWrite(uint8_t ch, uint16_t us)
 {
     const rx_config_pwm_t *chConfig = config.GetPwmChannel(ch);
@@ -145,6 +155,41 @@ static void servoWrite(uint8_t ch, uint16_t us)
     {
         servoWriteDshot(chMode, ch, us);
     }
+#if defined(WMEXTENSION) && defined(TARGET_RX)
+    else {
+        // in failsafe the failsafe value wins over the MultiSwitch state
+        const bool useMsw = !servoWriteFailsafe && crsfReceiver.multiSwitch().hasData();
+        const bool pwmChanged = (pwmChannelValues[ch] != us); 
+        const bool mswChanged = useMsw && (mswState[ch] != crsfReceiver.multiSwitch().state(ch));
+        const bool changed = pwmChanged || mswChanged;
+        if (servoPins[ch] != UNDEF_PIN && changed)
+        {
+            pwmChannelValues[ch] = us;
+            mswState[ch] = crsfReceiver.multiSwitch().state(ch);
+            if (chMode == somOnOff)
+            {
+                if (useMsw) {
+                    const bool swState = crsfReceiver.multiSwitch().state(ch);
+                    digitalWrite(servoPins[ch], swState);
+                }
+                else {
+                    digitalWrite(servoPins[ch], us > 1500);
+                    if (servoWriteFailsafe) {
+                        pwmChannelValues[ch] = UINT16_MAX; // force rewrite of the MultiSwitch state after failsafe
+                    }
+                }
+            }
+            else if (chMode == som10KHzDuty)
+            {
+                PWM.setDuty(pwmChannels[ch], constrain(us, 1000, 2000) - 1000);
+            }
+            else
+            {
+                PWM.setMicroseconds(pwmChannels[ch], us / (chConfig->val.narrow + 1));
+            }
+        }
+    }
+    #else
     else if (servoPins[ch] != UNDEF_PIN && pwmChannelValues[ch] != us)
     {
         pwmChannelValues[ch] = us;
@@ -162,6 +207,7 @@ static void servoWrite(uint8_t ch, uint16_t us)
             PWM.setMicroseconds(pwmChannels[ch], us);
         }
     }
+    #endif
 }
 
 static uint32_t inputChannelsInCurrentMode()
@@ -174,6 +220,18 @@ static uint32_t inputChannelsInCurrentMode()
             channels |= 1U << ch;
         }
     }
+#if defined(WMEXTENSION) && defined(WMCRSF_CHAN_EXT)
+    if (OtaIsFullRes && OtaSwitchModeCurrent == smHybridOr16ch)
+    {
+        for (uint8_t ch = CRSF_NUM_CHANNELS; ch < CRSF_NUM_CHANNELS + CRSF_EXTRA_CHANNELS; ++ch)
+        {
+            if (ChannelData[ch] != CRSF_CHANNEL_VALUE_UNSET)
+            {
+                channels |= 1U << ch;
+            }
+        }
+    }
+#endif
     return channels;
 }
 
@@ -210,6 +268,9 @@ static uint32_t activeChannels()
 
 static void servosFailsafe()
 {
+#if defined(WMEXTENSION) && defined(TARGET_RX)
+    servoWriteFailsafe = true;
+#endif
     const uint32_t channels = activeChannels();
 
     for (int ch = 0 ; ch < GPIO_PIN_PWM_OUTPUTS_COUNT ; ++ch)
@@ -238,6 +299,9 @@ static void servosFailsafe()
             // do nothing
         }
     }
+#if defined(WMEXTENSION) && defined(TARGET_RX)
+    servoWriteFailsafe = false;
+#endif
 }
 
 static void servosEnterFailsafe()

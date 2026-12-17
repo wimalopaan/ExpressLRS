@@ -17,7 +17,11 @@
 #define RX_CONFIG_MAGIC     (0b10U << 30)
 
 #define TX_CONFIG_VERSION   8U
+#if defined(WMEXTENSION)
+#define RX_CONFIG_VERSION   12U
+#else
 #define RX_CONFIG_VERSION   11U
+#endif
 
 class BindphraseConfigurable
 {
@@ -130,6 +134,18 @@ typedef struct {
     tx_button_color_t buttonColors[2];  // FUTURE: TX RGB color / mode (sets color of TX, can be a static color or standard)
                                         // FUTURE: Model RGB color / mode (sets LED color mode on the model, but can be second TX led color too)
                                         // FUTURE: Custom button actions
+#if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
+    struct analog_calibration_t {
+        struct chan_calib {
+            uint16_t min = 0;
+            uint16_t mid = 1024;
+            uint16_t max = 2048;
+        };
+        uint16_t vbat;
+        chan_calib channels[MAX_ADC_CHANNELS];
+    };
+    analog_calibration_t calibration;
+#endif
 } tx_config_t;
 
 class TxConfig : public BindphraseConfigurable
@@ -168,6 +184,20 @@ public:
     uint8_t GetPTRStartChannel() const { return m_model->ptrStartChannel; }
     uint8_t GetPTREnableChannel() const { return m_model->ptrEnableChannel; }
 
+#if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
+    const tx_config_t::analog_calibration_t::chan_calib& GetCalibration(const uint8_t ch) const { return m_config.calibration.channels[ch]; }
+    void SetCalibration(const uint8_t ch, const tx_config_t::analog_calibration_t::chan_calib& calib, const bool setModified = true) { 
+        m_config.calibration.channels[ch] = calib; 
+        if (setModified) {
+            m_modified |= EVENT_CONFIG_CALIBRATION_CHANGED;
+        }
+    }
+    void SetVBatCalib(const uint16_t v) {m_config.calibration.vbat = v; m_modified |= EVENT_CONFIG_CALIBRATION_CHANGED;}
+    uint16_t GetVBatCalib() const {return m_config.calibration.vbat;}
+    void event(const uint32_t e) {
+        m_modified |= e;        
+    }
+#endif
     // Setters
     void SetRate(uint8_t rate);
     void SetTlm(uint8_t tlm);
@@ -231,6 +261,36 @@ typedef enum : uint8_t {
     BINDSTORAGE_ADMINISTERED = 3,
 } rx_config_bindstorage_t;
 
+#if defined(WMEXTENSION)
+// Extend the input channel without using the upstream Serial3 mode bit (24).
+template<unsigned LoPos, unsigned HiPos>
+struct rx_config_pwm_split5_t {
+    uint32_t raw;
+    operator uint32_t() const { return ((raw >> LoPos) & 0x0fU) | (((raw >> HiPos) & 1U) << 4); }
+    rx_config_pwm_split5_t& operator=(const uint32_t v) {
+        raw = (raw & ~((0x0fU << LoPos) | (1U << HiPos))) | ((v & 0x0fU) << LoPos) | (((v >> 4) & 1U) << HiPos);
+        return *this;
+    }
+};
+
+typedef union {
+    union {
+        struct {
+            uint32_t failsafe:11,       // us output during failsafe +476 (e.g. 1024 here would be 1500us)
+                     inputChannelLo:4,  // use inputChannel
+                     inverted:1,        // invert channel output
+                     mode:4,            // use getMode()/setMode()
+                     stretched:1,       // expand the channel input to 500us - 2500us
+                     narrow:1,          // Narrow output mode (half pulse width)
+                     failsafeMode:2,    // failsafe output mode (eServoOutputFailsafeMode)
+                     modeHigh:1,        // upstream Serial3 mode bit
+                     inputChannelHi:1,  // use inputChannel
+                     unused:6;
+        };
+        rx_config_pwm_split5_t<11, 25> inputChannel; // 0-based input channel
+    } val;
+    uint32_t raw;
+#else
 typedef union {
     struct {
         uint32_t failsafe:11,    // us output during failsafe +476 (e.g. 1024 here would be 1500us)
@@ -245,9 +305,11 @@ typedef union {
     } val;
     uint32_t raw;
 
+#endif
     eServoOutputMode getMode() const { return (eServoOutputMode)(val.mode | (val.modeHigh << 4)); }
     void setMode(uint8_t mode) { val.mode = mode & 0x0F; val.modeHigh = mode >> 4; }
 } rx_config_pwm_t;
+static_assert(sizeof(rx_config_pwm_t) == sizeof(uint32_t), "rx_config_pwm_t must stay 32 bit");
 
 typedef struct __attribute__((packed)) {
     uint32_t    version;
@@ -334,10 +396,18 @@ public:
     void SetRateInitialIdx(uint8_t rateInitialIdx);
     void SetSerialProtocol(eSerialProtocol serialProtocol);
 #if defined(PLATFORM_ESP32)
+# if defined(WMEXTENSION)
+    void SetSerial1Protocol(eSerial1Protocol serial1Protocol, bool event = true);
+# else
     void SetSerial1Protocol(eSerial1Protocol serial1Protocol);
+# endif
 #endif
 #if defined(HAS_SERIAL3)
+#if defined(WMEXTENSION)
+    void SetSerial2Protocol(eSerial1Protocol serial2Protocol, bool event = true);
+#else
     void SetSerial2Protocol(eSerial1Protocol serial2Protocol);
+#endif
 #endif
     void SetTeamraceChannel(uint8_t teamraceChannel);
     void SetTeamracePosition(uint8_t teamracePosition);

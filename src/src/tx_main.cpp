@@ -150,6 +150,7 @@ device_affinity_t ui_devices[] = {
   {&VTX_device, 0}
 };
 
+
 static bool diversityAntennaState = LOW;
 
 static bool inGeminiMode()
@@ -546,7 +547,12 @@ void ICACHE_RAM_ATTR SendRCdataToRF()
   // *Do* send data if a packet has never been received from handset and the timer is running
   // this is the case when bench testing and TXing without a handset
   bool dontSendChannelData = false;
+#if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
+  uint32_t lastRcData = micros();
+  isArmed = true;
+#else
   uint32_t lastRcData = handset->GetRCdataLastRecv();
+#endif
   if (lastRcData && (micros() - lastRcData > 1000000))
   {
     // The tx is in Mavlink mode and without a valid crsf or RC input.  Do not send stale or fake zero packet RC!
@@ -1569,6 +1575,8 @@ void setup()
   }
 }
 
+extern volatile bool calibrationDirty;
+extern void serializeCalibration();
 void loop()
 {
   uint32_t now = millis();
@@ -1601,6 +1609,7 @@ void loop()
 
   HandleUARTin();
 
+  
   if (connectionState > MODE_STATES)
   {
     return;

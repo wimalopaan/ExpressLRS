@@ -1,3 +1,5 @@
+#if defined(TARGET_RX)
+
 #include "targets.h"
 #if !defined(UNIT_TEST)
 #include "RXEndpoint.h"
@@ -30,7 +32,7 @@ char strPowerLevels[] = "10;25;50;100;250;500;1000;2000;MatchTX ";
 #endif
 static char modelString[] = "000";
 // Sized for every option: luaparamMappingChannelOut() rebuilds it with the options of the selected output
-static char pwmModes[] = "50Hz;60Hz;100Hz;160Hz;333Hz;400Hz;10kHzDuty;On/Off;DShot;DShot 3D;Serial RX;Serial TX;I2C SCL;I2C SDA;Serial2 RX;Serial2 TX"
+static char pwmModes[] = "50Hz;60Hz;100Hz;160Hz;333Hz;400Hz;10kHzDuty;On/Off;DShot;DShot 3D;Serial RX;Serial TX;I2C SCL;I2C SDA;Disabled;Serial2 RX;Serial2 TX"
 #if defined(HAS_SERIAL3)
     ";Serial3 RX;Serial3 TX"
 #endif
@@ -46,11 +48,16 @@ static selectionParameter luaSerialProtocol = {
 #if defined(PLATFORM_ESP32)
 // eSerial1Protocol, the protocols of Serial2 and Serial3
 #define SERIAL1_PROTOCOL_OPTIONS "Off;CRSF;Inverted CRSF;SBUS;Inverted SBUS;SUMD;DJI RS Pro;HoTT Telemetry;Tramp;SmartAudio;DisplayPort;GPS;Scorpion"
+#if defined(WMEXTENSION) && defined(WMESCAPE32)
+#define SERIAL1_PROTOCOL_OPTIONS_WITH_EXTENSIONS SERIAL1_PROTOCOL_OPTIONS ";ESCape32"
+#else
+#define SERIAL1_PROTOCOL_OPTIONS_WITH_EXTENSIONS SERIAL1_PROTOCOL_OPTIONS
+#endif
 
 static selectionParameter luaSerial1Protocol = {
     {"Protocol2", CRSF_TEXT_SELECTION},
     0, // value
-    SERIAL1_PROTOCOL_OPTIONS,
+    SERIAL1_PROTOCOL_OPTIONS_WITH_EXTENSIONS,
     STR_EMPTYSPACE
 };
 #endif
@@ -59,10 +66,11 @@ static selectionParameter luaSerial1Protocol = {
 static selectionParameter luaSerial2Protocol = {
     {"Protocol3", CRSF_TEXT_SELECTION},
     0, // value
-    SERIAL1_PROTOCOL_OPTIONS,
+    SERIAL1_PROTOCOL_OPTIONS_WITH_EXTENSIONS,
     STR_EMPTYSPACE
 };
 #endif
+
 
 static selectionParameter luaSBUSFailsafeMode = {
     {"SBUS failsafe", CRSF_TEXT_SELECTION},
@@ -176,7 +184,11 @@ static int8Parameter luaMappingChannelIn = {
     {
       0,                 // value
       1,                 // min
+#if defined(WMEXTENSION) && defined(WMCRSF_CHAN_EXT)
+      CRSF_NUM_CHANNELS + CRSF_EXTRA_CHANNELS, // max
+#else
       CRSF_NUM_CHANNELS, // max
+#endif
     }
   },
   STR_EMPTYSPACE
@@ -247,6 +259,10 @@ static commandParameter luaBindMode = {
 
 static uint8_t sanitizePwmMode(uint8_t mode)
 {
+#if defined(WMEXTENSION)
+    if (mode == somPwm)
+        return mode;
+#endif
     return OPT_PWM_OUT_ONLY && mode >= somSerial ? som50Hz : mode;
 }
 
@@ -332,7 +348,7 @@ void RXEndpoint::luaparamMappingChannelOut(propertiesCommon *item, uint8_t arg)
 #if defined(PLATFORM_ESP32)
     const char *dshot        = ";DShot;DShot 3D";
 #endif
-
+    
     const char *pModeString;
 
 
@@ -431,8 +447,11 @@ void RXEndpoint::luaparamMappingChannelOut(propertiesCommon *item, uint8_t arg)
     }
     strcat(pwmModes, pModeString);
 
-    // nothing to do for unsupported somPwm mode
+#if defined(WMEXTENSION)
+    strcat(pwmModes, ";Disabled");
+#else
     strcat(pwmModes, no1Option);
+#endif
 
 #if defined(PLATFORM_ESP32)
     appendSecondarySerialOptions(arg - 1, "Serial2", GPIO_PIN_SERIAL1_RX, GPIO_PIN_SERIAL1_TX, somSerial1RX, somSerial1TX);
@@ -440,7 +459,7 @@ void RXEndpoint::luaparamMappingChannelOut(propertiesCommon *item, uint8_t arg)
     appendSecondarySerialOptions(arg - 1, "Serial3", GPIO_PIN_SERIAL2_RX, GPIO_PIN_SERIAL2_TX, somSerial2RX, somSerial2TX);
 #endif
 #endif
-
+    
     // trim off trailing semicolons (assumes pwmModes has at least 1 non-semicolon)
     for (auto lastPos = strlen(pwmModes)-1; pwmModes[lastPos] == ';'; lastPos--)
     {
@@ -581,6 +600,7 @@ void RXEndpoint::registerParameters()
   }
 #endif
 
+  
   registerParameter(&luaSBUSFailsafeMode, [](propertiesCommon* item, uint8_t arg){
     config.SetFailsafeMode((eFailsafeMode)arg);
   });
@@ -733,4 +753,6 @@ void RXEndpoint::updateParameters()
     LUA_FIELD_HIDE(luaTargetSysId)
   }
 }
+#endif
+
 #endif

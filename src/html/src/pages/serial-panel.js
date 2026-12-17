@@ -34,6 +34,7 @@ class SerialPanel extends LitElement {
     }
 
     render() {
+        const secondaryOptions = elrsState.settings?.escape32_fw !== undefined ? SERIAL_OPTIONS2 : SERIAL_OPTIONS2.slice(0, -1)
         return html`
             <div class="mui-panel mui--text-title">Serial/UART Options</div>
             ${this._hasSerial1() || this._hasSerial2() || this._hasSerial3() ? html`
@@ -51,7 +52,7 @@ class SerialPanel extends LitElement {
                     ${this._hasSerial2() ? html`
                     <div class="mui-select">
                         <select name='serial1-protocol' @change=${this._updateSerial2}>
-                            ${_renderOptions(SERIAL_OPTIONS2, this.serial2Protocol)}
+                            ${_renderOptions(secondaryOptions, this.serial2Protocol)}
                         </select>
                         <label>Serial 2 Protocol</label>
                     </div>
@@ -59,7 +60,7 @@ class SerialPanel extends LitElement {
                     ${this._hasSerial3() ? html`
                     <div class="mui-select">
                         <select name='serial2-protocol' @change=${this._updateSerial3}>
-                            ${_renderOptions(SERIAL_OPTIONS2, this.serial3Protocol)}
+                            ${_renderOptions(secondaryOptions, this.serial3Protocol)}
                         </select>
                         <label>Serial 3 Protocol</label>
                     </div>
