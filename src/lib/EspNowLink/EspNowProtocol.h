@@ -15,14 +15,14 @@ namespace EspNowProtocol
 // peer already received it (lost ACK). Receivers do not deduplicate, so
 // non-idempotent CRSF commands may be executed twice. RC data is not
 // affected: only the latest channels are sent each cycle.
-constexpr uint8_t Version = 4;
+constexpr uint8_t Version = 5;
 constexpr uint8_t MaxSlaves = 4;
 // Slaves use the regular receiver address locally and on air; the master maps
 // it to SlaveAddressBase + slot so that several slaves can be addressed.
 constexpr uint8_t SlaveAddressBase = 0xD0;
 constexpr unsigned RcChannels = 16;
 constexpr uint8_t NoSlot = 0xff;
-constexpr size_t MaxPacketSize = 136;
+constexpr size_t MaxPacketSize = 138;
 constexpr uint32_t CycleUs = 10000;
 constexpr uint32_t ReplyStartUs = 200;
 constexpr uint32_t SendWindowUs = 600;
@@ -32,7 +32,7 @@ constexpr uint32_t DiscoveryWindowUs = 1600;
 constexpr uint32_t PeerTimeoutUs = 500000;
 constexpr uint32_t RcTimeoutUs = 100000;
 constexpr size_t HeaderSize = 17;
-constexpr size_t CycleHeaderSize = HeaderSize + 1;
+constexpr size_t CycleHeaderSize = HeaderSize + 1 + 2;
 constexpr size_t ReplyHeaderSize = HeaderSize + 6 + 1;
 constexpr size_t MaxReplyPayloadSize = CRSF_MAX_PACKET_LEN;
 constexpr size_t QueueSize = 16;
@@ -58,6 +58,7 @@ struct PacketView
     uint32_t session = 0;
     uint16_t sequence = 0;
     bool channelsValid = false;
+    uint16_t channelMask = 0;
     uint8_t slot = NoSlot;
     Mac masterMac{};
     Span<const uint8_t> frames{};
@@ -78,6 +79,7 @@ struct Frame
 
     std::array<uint8_t, CRSF_MAX_PACKET_LEN> data{};
     uint8_t size = 0;
+    uint16_t channelMask = 0; // ESP-NOW metadata for the leading RC frame, not part of CRSF.
 };
 
 struct Packet
@@ -153,7 +155,7 @@ void aliasOrigin(Frame &frame, const uint8_t slot);
 bool unaliasDestination(Frame &frame, const uint8_t slot);
 bool decodePacket(const Mac &source, const Span<const uint8_t> bytes, const Uid &uid, const Mac &ownMac, PacketView &packet);
 void writeHeader(Packet &packet, const Kind kind, const Uid &uid, const uint32_t session, const uint16_t sequence, const bool channelsValid);
-void writeMasterHeader(Packet &packet, const Uid &uid, const uint32_t session, const uint16_t sequence, const bool channelsValid, const uint8_t slot);
+void writeMasterHeader(Packet &packet, const Uid &uid, const uint32_t session, const uint16_t sequence, const uint16_t channelMask, const uint8_t slot);
 void writeSlaveHeader(Packet &packet, const Uid &uid, const uint32_t session, const uint16_t sequence, const bool channelsValid, const Mac &masterMac, const uint8_t slot);
 
 // Calls handler(Frame &) for each frame of a payload already checked by validateFrames().

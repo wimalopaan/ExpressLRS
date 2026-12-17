@@ -60,7 +60,10 @@ Frame packChannels(const uint32_t *const channels, const bool armed)
     uint8_t *output = frame.data.data() + 3;
     for (unsigned i = 0; i < RcChannels; ++i)
     {
-        accumulator |= (channels[i] & 0x7ff) << bits;
+        const uint32_t value = channels[i];
+        if (value != CRSF_CHANNEL_VALUE_UNSET)
+            frame.channelMask |= uint16_t(1) << i;
+        accumulator |= ((value == CRSF_CHANNEL_VALUE_UNSET ? CRSF_CHANNEL_VALUE_EXT_MIN : value) & 0x7ff) << bits;
         bits += 11;
         while (bits >= 8)
         {
@@ -87,13 +90,13 @@ bool unpackChannels(const Frame &frame, uint32_t *const channels)
             accumulator |= uint32_t(*input++) << bits;
             bits += 8;
         }
-        channels[i] = accumulator & 0x7ff;
+        channels[i] = (frame.channelMask & (uint16_t(1) << i)) ? accumulator & 0x7ff : CRSF_CHANNEL_VALUE_UNSET;
         accumulator >>= 11;
         bits -= 11;
     }
     // Without a status byte, or in CH5 arming mode, AUX1 carries the arm switch.
     if (frame.size == 26 || (*input & CRSF_CHANNELS_STATUS_ARMING_MODE_CH5))
-        return CRSF_to_BIT(channels[Aux1]);
+        return channels[Aux1] != CRSF_CHANNEL_VALUE_UNSET && CRSF_to_BIT(channels[Aux1]);
     return *input & CRSF_CHANNELS_STATUS_ARMED;
 }
 
@@ -167,6 +170,9 @@ bool decodePacket(const Mac &source, const Span<const uint8_t> bytes, const Uid 
         if (bytes.size() < CycleHeaderSize + 26 || bytes[HeaderSize] >= MaxSlaves)
             return false;
         decoded.slot = bytes[HeaderSize];
+        decoded.channelMask = read16(bytes.data() + HeaderSize + 1);
+        if (decoded.channelsValid != (decoded.channelMask != 0))
+            return false;
         frameOffset = CycleHeaderSize;
         break;
     case Kind::Reply:
@@ -208,11 +214,15 @@ void writeHeader(Packet &packet, const Kind kind, const Uid &uid, const uint32_t
     packet.size = HeaderSize;
 }
 
-void writeMasterHeader(Packet &packet, const Uid &uid, const uint32_t session, const uint16_t sequence, const bool channelsValid, const uint8_t slot)
+void writeMasterHeader(Packet &packet, const Uid &uid, const uint32_t session, const uint16_t sequence, const uint16_t channelMask, const uint8_t slot)
 {
-    writeHeader(packet, slot == NoSlot ? Kind::Discovery : Kind::Cycle, uid, session, sequence, channelsValid);
+    writeHeader(packet, slot == NoSlot ? Kind::Discovery : Kind::Cycle, uid, session, sequence, channelMask != 0);
     if (slot != NoSlot)
+    {
         packet.data[packet.size++] = slot;
+        packet.data[packet.size++] = channelMask;
+        packet.data[packet.size++] = channelMask >> 8;
+    }
 }
 
 void writeSlaveHeader(Packet &packet, const Uid &uid, const uint32_t session, const uint16_t sequence, const bool channelsValid, const Mac &masterMac, const uint8_t slot)

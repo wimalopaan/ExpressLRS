@@ -62,5 +62,5 @@ private:
     bool acceptMaster(const EspNowProtocol::Mac &source, const EspNowProtocol::PacketView &packet, const uint32_t receivedAt);
     void beginPacket(EspNowProtocol::Packet &packet);
     void appendQueued(EspNowProtocol::Packet &packet);
-    void acceptFrames(const Span<const uint8_t> frames);
+    void acceptFrames(const EspNowProtocol::PacketView &packet);
 };

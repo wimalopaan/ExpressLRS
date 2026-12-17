@@ -10,6 +10,9 @@
 #include "device.h"
 #include "devWIFI.h"
 #include "SecondarySerial.h"
+#if defined(WMEXTENSION) && defined(WMESPNOW) && defined(WMESPNOW_SLAVE)
+#include "RxRadioMode.h"
+#endif
 
 #define NO_SERIALIO_INTERVAL 1000
 
@@ -308,7 +311,11 @@ static int sendRCData(devserial_ctx_t *ctx, uint32_t *localChannelData, bool loc
     // The flags are only set while ChannelData is complete. If it is incomplete now, it
     // was reset after they were set (re-sync or switch mode change), so they refer to
     // channel values that no longer exist.
-    const bool stale = !OtaIsChannelDataComplete(ChannelData);
+    const bool stale =
+#if defined(WMEXTENSION) && defined(WMESPNOW) && defined(WMESPNOW_SLAVE)
+        isEspNowSlaveMode() ? !connectionHasModelMatch :
+#endif
+        !OtaIsChannelDataComplete(ChannelData);
     if (lockFlags)
     {
         copyChannelData(localChannelData);

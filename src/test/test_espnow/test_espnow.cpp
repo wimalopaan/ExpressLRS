@@ -47,6 +47,7 @@ EspNowProtocol::Frame rcFrame()
     for (unsigned i = 3; i < 25; ++i)
         frame.data[i] = i * 7;
     frame.data[25] = CRSF_CHANNELS_STATUS_ARMED;
+    frame.channelMask = 0xffff;
     EspNowProtocol::updateCrc(frame);
     return frame;
 }
@@ -777,9 +778,9 @@ void test_wrapped_queues_preserve_recipients_and_slave_telemetry()
 void test_packet_codec_preserves_cycle_wire_format_and_decodes_payload_view()
 {
     const uint8_t expected[] = {
-        'E', 'N', 4, 1, 1, 2, 3, 4, 5, 6, 0x12, 0x34, 0x56, 0x78, 0xcd, 0xab, 1, 3};
+        'E', 'N', 5, 1, 1, 2, 3, 4, 5, 6, 0x12, 0x34, 0x56, 0x78, 0xcd, 0xab, 1, 3, 0xff, 0x20};
     EspNowProtocol::Packet packet;
-    EspNowProtocol::writeMasterHeader(packet, Uid, 0x78563412, 0xabcd, true, 3);
+    EspNowProtocol::writeMasterHeader(packet, Uid, 0x78563412, 0xabcd, 0x20ff, 3);
     TEST_ASSERT_EQUAL_UINT(sizeof(expected), packet.size);
     TEST_ASSERT_EQUAL_UINT8_ARRAY(expected, packet.data.data(), sizeof(expected));
     const auto channels = rcFrame();
@@ -791,12 +792,13 @@ void test_packet_codec_preserves_cycle_wire_format_and_decodes_payload_view()
     TEST_ASSERT_EQUAL_HEX32(0x78563412, decoded.session);
     TEST_ASSERT_EQUAL_HEX16(0xabcd, decoded.sequence);
     TEST_ASSERT_TRUE(decoded.channelsValid);
+    TEST_ASSERT_EQUAL_HEX16(0x20ff, decoded.channelMask);
     TEST_ASSERT_EQUAL_UINT8(3, decoded.slot);
     TEST_ASSERT_EQUAL_UINT(channels.size, decoded.frames.size());
     TEST_ASSERT_EQUAL_PTR(packet.data.data() + sizeof(expected), decoded.frames.data());
     TEST_ASSERT_EQUAL_UINT8_ARRAY(channels.data.data(), decoded.frames.data(), channels.size);
 
-    EspNowProtocol::writeMasterHeader(packet, Uid, 123, 7, false, EspNowProtocol::NoSlot);
+    EspNowProtocol::writeMasterHeader(packet, Uid, 123, 7, 0, EspNowProtocol::NoSlot);
     TEST_ASSERT_TRUE(EspNowProtocol::decodePacket(MasterMac, Span<const uint8_t>{packet.data.data(), packet.size}, Uid, SlaveMacs[0], decoded));
     TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(EspNowProtocol::Kind::Discovery), static_cast<uint8_t>(decoded.kind));
     TEST_ASSERT_FALSE(decoded.channelsValid);
@@ -807,7 +809,7 @@ void test_packet_codec_preserves_cycle_wire_format_and_decodes_payload_view()
 void test_packet_codec_preserves_reply_wire_format_and_validates_join()
 {
     const uint8_t expected[] = {
-        'E', 'N', 4, 2, 1, 2, 3, 4, 5, 6, 0x12, 0x34, 0x56, 0x78, 0xcd, 0xab, 0,
+        'E', 'N', 5, 2, 1, 2, 3, 4, 5, 6, 0x12, 0x34, 0x56, 0x78, 0xcd, 0xab, 0,
         2, 0, 0, 0, 0, 10, 2};
     EspNowProtocol::Packet packet;
     EspNowProtocol::writeSlaveHeader(packet, Uid, 0x78563412, 0xabcd, false, MasterMac, 2);
@@ -841,9 +843,12 @@ void test_packet_codec_preserves_reply_wire_format_and_validates_join()
 void test_packet_decoder_rejects_invalid_envelopes_without_replacing_output()
 {
     EspNowProtocol::Packet packet;
-    EspNowProtocol::writeMasterHeader(packet, Uid, 123, 19, true, EspNowProtocol::NoSlot);
+    EspNowProtocol::writeMasterHeader(packet, Uid, 123, 19, 0xffff, EspNowProtocol::NoSlot);
     EspNowProtocol::PacketView decoded;
     TEST_ASSERT_TRUE(EspNowProtocol::decodePacket(MasterMac, Span<const uint8_t>{packet.data.data(), packet.size}, Uid, SlaveMacs[0], decoded));
+    packet.data[2] = 4;
+    TEST_ASSERT_FALSE(EspNowProtocol::decodePacket(MasterMac, Span<const uint8_t>{packet.data.data(), packet.size}, Uid, SlaveMacs[0], decoded));
+    packet.data[2] = EspNowProtocol::Version;
     TEST_ASSERT_FALSE(EspNowProtocol::decodePacket(MasterMac, Span<const uint8_t>{}, Uid, SlaveMacs[0], decoded));
     TEST_ASSERT_FALSE(EspNowProtocol::decodePacket(MasterMac, Span<const uint8_t>{packet.data.data(), size_t(packet.size) - 1}, Uid, SlaveMacs[0], decoded));
     const std::array<uint8_t, EspNowProtocol::MaxPacketSize + 1> oversized{};
@@ -867,14 +872,14 @@ void test_packet_decoder_rejects_invalid_envelopes_without_replacing_output()
 void test_packet_decoder_requires_rc_first_and_checks_all_crsf_frames()
 {
     EspNowProtocol::Packet packet;
-    EspNowProtocol::writeMasterHeader(packet, Uid, 123, 7, true, 0);
+    EspNowProtocol::writeMasterHeader(packet, Uid, 123, 7, 0xffff, 0);
     EspNowProtocol::PacketView decoded;
     TEST_ASSERT_FALSE(EspNowProtocol::decodePacket(MasterMac, Span<const uint8_t>{packet.data.data(), packet.size}, Uid, SlaveMacs[0], decoded));
     const auto notChannels = extended(CRSF_FRAMETYPE_DEVICE_INFO, CRSF_ADDRESS_RADIO_TRANSMITTER, CRSF_ADDRESS_CRSF_RECEIVER, 27);
     TEST_ASSERT_TRUE(packet.append(notChannels));
     TEST_ASSERT_FALSE(EspNowProtocol::decodePacket(MasterMac, Span<const uint8_t>{packet.data.data(), packet.size}, Uid, SlaveMacs[0], decoded));
 
-    EspNowProtocol::writeMasterHeader(packet, Uid, 123, 7, true, 0);
+    EspNowProtocol::writeMasterHeader(packet, Uid, 123, 7, 0xffff, 0);
     TEST_ASSERT_TRUE(packet.append(rcFrame()));
     TEST_ASSERT_TRUE(packet.append(extended(CRSF_FRAMETYPE_DEVICE_INFO, CRSF_ADDRESS_RADIO_TRANSMITTER, CRSF_ADDRESS_CRSF_RECEIVER)));
     TEST_ASSERT_TRUE(EspNowProtocol::decodePacket(MasterMac, Span<const uint8_t>{packet.data.data(), packet.size}, Uid, SlaveMacs[0], decoded));
@@ -920,6 +925,25 @@ void test_channel_codec_round_trips_and_uses_ch5_without_status_byte()
     channels[4] = CRSF_CHANNEL_VALUE_STD_MAX;
     std::memcpy(noStatus.data.data() + 3, EspNowProtocol::packChannels(channels, false).data.data() + 3, 22);
     TEST_ASSERT_TRUE(EspNowProtocol::unpackChannels(noStatus, decoded));
+}
+
+void test_slave_preserves_missing_channels_when_master_changes_mode()
+{
+    join(1);
+    uint32_t channels[EspNowProtocol::RcChannels];
+    uint32_t decoded[EspNowProtocol::RcChannels]{};
+    for (const unsigned available : {16U, 8U, 12U})
+    {
+        clearReceived();
+        for (unsigned i = 0; i < EspNowProtocol::RcChannels; ++i)
+            channels[i] = i < available || i == 13 ? CRSF_CHANNEL_VALUE_STD_MIN + i : CRSF_CHANNEL_VALUE_UNSET;
+        master.setChannels(EspNowProtocol::packChannels(channels, false), true);
+        run(2 * EspNowProtocol::CycleUs);
+        TEST_ASSERT_TRUE(slaves[0].connected(timeUs));
+        TEST_ASSERT_FALSE(received[1].empty());
+        TEST_ASSERT_FALSE(EspNowProtocol::unpackChannels(received[1].back(), decoded));
+        TEST_ASSERT_EQUAL_UINT32_ARRAY(channels, decoded, EspNowProtocol::RcChannels);
+    }
 }
 
 void test_event_queue_round_trips_and_keeps_room_for_send_completion()
@@ -1113,6 +1137,7 @@ int main()
     RUN_TEST(test_packet_decoder_requires_rc_first_and_checks_all_crsf_frames);
     RUN_TEST(test_slave_address_aliasing_rewrites_heartbeat_and_filters_other_slaves);
     RUN_TEST(test_channel_codec_round_trips_and_uses_ch5_without_status_byte);
+    RUN_TEST(test_slave_preserves_missing_channels_when_master_changes_mode);
     RUN_TEST(test_event_queue_round_trips_and_keeps_room_for_send_completion);
     RUN_TEST(test_frame_constructor_copies_span_into_owned_storage);
     RUN_TEST(test_frame_constructor_accepts_empty_and_capacity_sized_spans);

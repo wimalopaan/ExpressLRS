@@ -46,7 +46,7 @@ void EspNowMasterLink::setChannels(const Frame &frame, const bool valid)
 
 void EspNowMasterLink::beginPacket(Packet &packet)
 {
-    writeMasterHeader(packet, uid, session, sequence, channelsValid, activeSlot);
+    writeMasterHeader(packet, uid, session, sequence, channelsValid ? channels.channelMask : 0, activeSlot);
     pendingQueueMask = 0;
     awaitingSend = true;
 }
