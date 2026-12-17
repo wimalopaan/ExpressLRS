@@ -67,6 +67,10 @@ void EspNowConnector::forwardMessage(const crsf_header_t *const message)
         ERRLN("ESP-NOW invalid outgoing CRSF frame");
         return;
     }
+#if !defined(WMESPNOW_SLAVE)
+    if (!link.allowsDownlink(message->type))
+        return;
+#endif
     events.pushFrame(data, size);
 }
 

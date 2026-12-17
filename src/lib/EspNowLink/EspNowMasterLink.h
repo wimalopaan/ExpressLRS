@@ -5,6 +5,16 @@
 class EspNowMasterLink
 {
 public:
+    static bool allowsDownlink(const uint8_t type)
+    {
+#if defined(WMESPNOW_TELEMETRY_BROADCAST)
+        (void)type;
+        return true;
+#else
+        return type >= CRSF_FRAMETYPE_DEVICE_PING;
+#endif
+    }
+
     void reset(const EspNowProtocol::Uid &uid, const EspNowProtocol::Mac &mac, const uint32_t session, const uint32_t now);
     bool enqueue(const uint8_t *const data, const size_t size);
     void setChannels(const EspNowProtocol::Frame &frame, const bool valid);

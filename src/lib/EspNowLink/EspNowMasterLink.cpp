@@ -28,6 +28,8 @@ bool EspNowMasterLink::enqueue(const uint8_t *const data, const size_t size)
         ++errorCount;
         return false;
     }
+    if (!allowsDownlink(data[2]))
+        return false;
     Frame frame{Span<const uint8_t>{data, size}};
     const uint8_t recipients = peerMask();
     if (!outgoing.push({frame, recipients ? recipients : UnassignedRecipients}))
