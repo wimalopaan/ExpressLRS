@@ -27,6 +27,7 @@ constexpr uint32_t CycleUs = 10000;
 constexpr uint32_t ReplyStartUs = 200;
 constexpr uint32_t SendWindowUs = 600;
 constexpr uint32_t ReplyTimeoutUs = 20000;
+constexpr uint32_t SendCompletionTimeoutUs = 100000;
 constexpr uint32_t GuardUs = 200;
 constexpr uint32_t DiscoveryWindowUs = 1600;
 constexpr uint32_t PeerTimeoutUs = 500000;

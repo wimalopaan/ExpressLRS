@@ -135,7 +135,7 @@ bool EspNowMasterLink::tick(const uint32_t now, Packet &packet)
             phase = Phase::WaitingForReply;
             replyReceived = false;
         }
-        waitStart = now;
+        waitStart = sendStarted = now;
         return buildPacket(packet);
     }
     return false;

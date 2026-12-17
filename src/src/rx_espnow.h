@@ -38,6 +38,7 @@ private:
         Stopped,
         WaitingToStart,
         Ready,
+        Recovering,
         Stopping
     };
 #if defined(WMESPNOW_SLAVE)
@@ -61,6 +62,7 @@ private:
     }
     void processQueuedEvents();
     void waitForBinding();
+    void recoverRadio();
     bool uidChanged() const;
     void applyUidChange();
     void tick();

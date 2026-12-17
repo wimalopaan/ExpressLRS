@@ -286,11 +286,43 @@ void test_early_reply_does_not_bypass_pending_send_completion()
     TEST_ASSERT_TRUE(master.receive(SlaveMacs[0], reply.data.data(), reply.size, started + 30000));
     EspNowProtocol::Packet packet;
     TEST_ASSERT_FALSE(master.tick(started + 35000, packet));
+    const uint32_t deadline = started + EspNowProtocol::SendCompletionTimeoutUs;
+    TEST_ASSERT_FALSE(master.sendTimedOut(deadline - 1));
+    TEST_ASSERT_TRUE(master.sendTimedOut(deadline));
     master.sent(started + 40000, true);
+    TEST_ASSERT_FALSE(master.sendTimedOut(deadline));
     TEST_ASSERT_FALSE(master.tick(started + 40000 + EspNowProtocol::GuardUs - 1, packet));
     TEST_ASSERT_FALSE(master.tick(started + 40000 + EspNowProtocol::GuardUs, packet));
     TEST_ASSERT_TRUE(master.tick(started + 40000 + EspNowProtocol::GuardUs + 25, packet));
     TEST_ASSERT_EQUAL_UINT8_ARRAY(Broadcast.data(), packet.destination.data(), 6);
+}
+
+void test_slave_send_timeout_survives_new_polls_and_micros_wrap()
+{
+    const uint32_t pollAt = UINT32_MAX - 1000;
+    EspNowSlaveLink receiver;
+    receiver.reset(Uid, SlaveMacs[0], 999, pollAt);
+    EspNowProtocol::Packet poll;
+    EspNowProtocol::writeMasterHeader(poll, Uid, 123, 1, 0xffff, 0);
+    TEST_ASSERT_TRUE(poll.append(rcFrame()));
+    TEST_ASSERT_TRUE(receiver.receive(MasterMac, poll.data.data(), poll.size, pollAt));
+    const uint32_t started = pollAt + EspNowProtocol::ReplyStartUs;
+    EspNowProtocol::Packet reply;
+    TEST_ASSERT_TRUE(receiver.tick(started, reply));
+
+    poll.data[14] = 2;
+    const uint32_t nextPollAt = pollAt + EspNowProtocol::CycleUs;
+    TEST_ASSERT_TRUE(receiver.receive(MasterMac, poll.data.data(), poll.size, nextPollAt));
+    TEST_ASSERT_FALSE(receiver.tick(nextPollAt + EspNowProtocol::ReplyStartUs, reply));
+    const uint32_t deadline = started + EspNowProtocol::SendCompletionTimeoutUs;
+    TEST_ASSERT_FALSE(receiver.sendTimedOut(deadline - 1));
+    TEST_ASSERT_TRUE(receiver.sendTimedOut(deadline));
+
+    receiver.reset(Uid, SlaveMacs[0], 1000, deadline);
+    TEST_ASSERT_FALSE(receiver.connected(deadline));
+    TEST_ASSERT_FALSE(receiver.sendTimedOut(deadline));
+    TEST_ASSERT_TRUE(receiver.receive(MasterMac, poll.data.data(), poll.size, deadline));
+    TEST_ASSERT_TRUE(receiver.tick(deadline + EspNowProtocol::ReplyStartUs, reply));
 }
 
 void test_late_join_silent_peer_removal_and_rejoin()
@@ -1152,6 +1184,7 @@ int main()
     RUN_TEST(test_slow_downlink_retries_extend_cycle_without_overlapping_transmissions);
     RUN_TEST(test_slow_reply_retries_extend_cycle_and_are_accepted);
     RUN_TEST(test_early_reply_does_not_bypass_pending_send_completion);
+    RUN_TEST(test_slave_send_timeout_survives_new_polls_and_micros_wrap);
     RUN_TEST(test_late_join_silent_peer_removal_and_rejoin);
     RUN_TEST(test_uid_source_and_duplicate_filtering);
     RUN_TEST(test_addressed_parameters_and_aliased_replies_for_all_four_slaves);

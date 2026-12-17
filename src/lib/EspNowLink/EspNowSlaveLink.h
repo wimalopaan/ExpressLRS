@@ -22,6 +22,10 @@ public:
     {
         return awaitingSend;
     }
+    bool sendTimedOut(const uint32_t now) const
+    {
+        return sending() && uint32_t(now - sendStarted) >= EspNowProtocol::SendCompletionTimeoutUs;
+    }
     uint8_t assignedSlot() const
     {
         return slot;
@@ -51,6 +55,7 @@ private:
     uint32_t session = 0;
     uint32_t lastMaster = 0;
     uint32_t lastCycle = 0;
+    uint32_t sendStarted = 0;
     uint32_t joinDelay = 0;
     uint32_t discoveryRandom = 1;
     bool joinThisCycle = false;
