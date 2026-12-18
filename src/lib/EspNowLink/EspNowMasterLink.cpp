@@ -21,7 +21,7 @@ void EspNowMasterLink::reset(const Uid &newUid, const Mac &newMac, const uint32_
     errorCount = 0;
 }
 
-bool EspNowMasterLink::enqueue(const uint8_t *const data, const size_t size)
+bool EspNowMasterLink::enqueue(const uint8_t *const data, const size_t size, uint8_t exclude)
 {
     if (!validFrame(data, size) || data[2] == CRSF_FRAMETYPE_RC_CHANNELS_PACKED)
     {
@@ -31,7 +31,13 @@ bool EspNowMasterLink::enqueue(const uint8_t *const data, const size_t size)
     if (!allowsDownlink(data[2]))
         return false;
     Frame frame{Span<const uint8_t>{data, size}};
-    const uint8_t recipients = peerMask();
+    uint8_t recipients = peerMask();
+    if (exclude < MaxSlaves)
+    {
+        recipients &= ~(1U << exclude);
+        if (!recipients)
+            return true;
+    }
     if (!outgoing.push({frame, recipients ? recipients : UnassignedRecipients}))
     {
         ++errorCount;
@@ -190,6 +196,7 @@ void EspNowMasterLink::acceptFrames(const Span<const uint8_t> frames, const uint
             return;
         }
         aliasOrigin(frame, peerSlot);
+        frame.sourceSlot = peerSlot;
         if (!incoming.push(frame))
             ++errorCount;
     });

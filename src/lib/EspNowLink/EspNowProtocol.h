@@ -81,6 +81,7 @@ struct Frame
     std::array<uint8_t, CRSF_MAX_PACKET_LEN> data{};
     uint8_t size = 0;
     uint16_t channelMask = 0; // ESP-NOW metadata for the leading RC frame, not part of CRSF.
+    uint8_t sourceSlot = NoSlot; // Master receive metadata, not part of CRSF.
 };
 
 struct Packet
