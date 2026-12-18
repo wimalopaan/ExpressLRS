@@ -58,7 +58,7 @@ PLATFORMIO_BUILD_FLAGS=-DWMMULTISWITCH \
 PLATFORMIO_BUILD_FLAGS=-DWMESPNOW \
   pio run -e Unified_ESP32_2400_RX_via_UART
 
-# ESP32-C3 Multiswitch mit ESP-NOW / direktem CRSF-UART und eigenem Gerätenamen
+# ESP32-C3 Multiswitch mit ESP-NOW / direktem CRSF-UART und eigenem Basisnamen
 ELRS_DEVICE_NAME='C3 Switch' \
   PLATFORMIO_BUILD_FLAGS='-DWMESPNOW -DWMESPNOW_SLAVE -DWMMULTISWITCH' \
   pio run -e Unified_ESP32C3_2400_RX_via_UART
@@ -117,9 +117,13 @@ einchecken.
    keinen lokalen Quellcode-Build ausführt.
 
 `ELRS_DEVICE_NAME` ist eine Umgebungsvariable des Build-Prozesses und keine
-WM-Checkbox. Für einen frei gewählten Namen beim Slave-Build ist der
-PlatformIO-Aufruf oben der direkte Weg. Der Name darf nicht leer sein und
-höchstens 16 UTF-8-Bytes umfassen.
+WM-Checkbox. Der PlatformIO-Aufruf oben setzt einen eigenen CRSF-Basisnamen.
+Die Eingabe darf nicht leer sein und höchstens 16 UTF-8-Bytes umfassen.
+Ein Empfänger-Build mit `-DWMESPNOW_SLAVE` hängt ein Leerzeichen gefolgt von
+`Slave` an den Gerätenamen an, auch ohne `ELRS_DEVICE_NAME`. Im Beispiel
+erscheint das Gerät als `C3 Switch Slave`. Damit der gesamte Name in 16 Bytes
+passt, wird der Basisname bei Bedarf auf höchstens 10 UTF-8-Bytes gekürzt,
+ohne ein Zeichen zu teilen.
 
 == ESP-NOW: zusätzlicher Funkweg ab dem Empfänger
 
