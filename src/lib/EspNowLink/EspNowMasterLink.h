@@ -16,7 +16,7 @@ public:
     }
 
     void reset(const EspNowProtocol::Uid &uid, const EspNowProtocol::Mac &mac, const uint32_t session, const uint32_t now);
-    bool enqueue(const uint8_t *const data, const size_t size);
+    bool enqueue(const uint8_t *const data, const size_t size, uint8_t exclude = EspNowProtocol::NoSlot);
     void setChannels(const EspNowProtocol::Frame &frame, const bool valid);
     bool tick(const uint32_t now, EspNowProtocol::Packet &packet);
     void sent(const uint32_t now, const bool success);

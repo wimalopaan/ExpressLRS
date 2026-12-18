@@ -6,6 +6,9 @@
 #include "OTA.h"
 #include "common.h"
 #include "logging.h"
+#if defined(WMMULTISWITCH)
+#include "WmMultiSwitchDevice.h"
+#endif
 
 static_assert(EspNowProtocol::RcChannels == CRSF_NUM_CHANNELS, "RC channel count mismatch");
 
@@ -42,7 +45,13 @@ void EspNowConnector::prepareTick()
 
 void EspNowConnector::deliver(EspNowProtocol::Frame &frame)
 {
-    crsfRouter.processMessage(this, reinterpret_cast<crsf_header_t *>(frame.data.data()));
+    auto *message = reinterpret_cast<crsf_header_t *>(frame.data.data());
+    crsfRouter.processMessage(this, message);
+#ifdef HAS_WM_MULTISWITCH
+    // The router does not forward to the ingress connector.
+    if (WmMultiSwitch::isModuleFrame(message))
+        link.enqueue(frame.data.data(), frame.size, frame.sourceSlot);
+#endif
 }
 
 void EspNowConnector::updateConnection(const uint32_t)

@@ -397,6 +397,28 @@ void test_rc_and_maximum_crsf_frame_reach_every_peer_once()
     }
 }
 
+void test_relay_preserves_original_sender_slot_without_echo()
+{
+    join();
+    constexpr unsigned sender = 2;
+    auto frame = extended(CRSF_FRAMETYPE_COMMAND, CRSF_ADDRESS_BROADCAST, 0xc8, 10);
+    frame.data[5] = 0xa1; // Switch realm (native build does not enable WMEXTENSION).
+    frame.data[6] = 0x13;
+    frame.data[7] = 10;
+    frame.data[8] = 0x80;
+    EspNowProtocol::updateCrc(frame);
+    enqueue(slaves[sender], frame);
+    run(30000);
+    TEST_ASSERT_EQUAL_UINT(1, countFrames(0, CRSF_FRAMETYPE_COMMAND));
+    const auto incoming = received[0].back();
+    TEST_ASSERT_EQUAL_UINT8(slaves[sender].assignedSlot(), incoming.sourceSlot);
+    TEST_ASSERT_EQUAL_UINT8(0xc8, incoming.data[4]); // Custom origins do not identify ESP-NOW slots.
+    TEST_ASSERT_TRUE(master.enqueue(incoming.data.data(), incoming.size, incoming.sourceSlot));
+    run(30000);
+    for (unsigned i = 0; i < 4; ++i)
+        TEST_ASSERT_EQUAL_UINT(i == sender ? 0 : 1, countFrames(i + 1, CRSF_FRAMETYPE_COMMAND));
+}
+
 void test_failed_peer_retains_its_messages_without_duplicates_for_other_peers()
 {
     join();
@@ -1196,6 +1218,7 @@ int main()
     RUN_TEST(test_uid_source_and_duplicate_filtering);
     RUN_TEST(test_addressed_parameters_and_aliased_replies_for_all_four_slaves);
     RUN_TEST(test_rc_and_maximum_crsf_frame_reach_every_peer_once);
+    RUN_TEST(test_relay_preserves_original_sender_slot_without_echo);
     RUN_TEST(test_failed_peer_retains_its_messages_without_duplicates_for_other_peers);
     RUN_TEST(test_nonextended_telemetry_and_rc_failsafe);
     RUN_TEST(test_master_drops_rc_frames_from_slave_replies);
