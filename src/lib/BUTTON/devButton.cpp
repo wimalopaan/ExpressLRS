@@ -8,6 +8,13 @@
 static Button button1;
 static Button button2;
 static bool button1Released;
+#if defined(TARGET_RX) && defined(PLATFORM_ESP32) && defined(WMEXTENSION) && defined(WMMULTISWITCH) && defined(WMESPNOW) && defined(WMESPNOW_SLAVE)
+static bool ignoreFirstHold;
+void buttonIgnoreUntilRelease()
+{
+    ignoreFirstHold = true;
+}
+#endif
 
 // only check every second if the device is in-use, i.e. RX connected, or TX is armed
 static constexpr int MS_IN_USE = 1000;
@@ -110,6 +117,14 @@ static int timeout()
     int timeout = DURATION_NEVER;
     if (GPIO_PIN_BUTTON != UNDEF_PIN && !button1Released)
     {
+#if defined(TARGET_RX) && defined(PLATFORM_ESP32) && defined(WMEXTENSION) && defined(WMMULTISWITCH) && defined(WMESPNOW) && defined(WMESPNOW_SLAVE)
+        if (ignoreFirstHold)
+        {
+            ignoreFirstHold = digitalRead(GPIO_PIN_BUTTON) == LOW;
+            timeout = 25;
+        }
+        else
+#endif
         timeout = button1.update();
     }
     if (GPIO_PIN_BUTTON2 != UNDEF_PIN)

@@ -22,6 +22,9 @@ public:
      * @return the allocated PWM channel or -1 if a channel cannot be assigned
      */
     pwm_channel_t allocate(uint8_t pin, uint32_t frequency, pwm_polarity_t polarity = PWM_POLARITY_NORMAL);
+#if defined(PLATFORM_ESP32)
+    pwm_channel_t allocateLedc(uint8_t pin, uint32_t frequency, pwm_polarity_t polarity);
+#endif
 
     /**
      * @brief release a channel back to the allocator

@@ -10,6 +10,9 @@
 
 #include "common.h"
 #include "crsf_protocol.h"
+#if defined(WMMULTISWITCH)
+#include "WmMultiSwitchDevice.h"
+#endif
 
 MultiSwitch::MultiSwitch() {
     for(auto& c : mLedColors) {
@@ -58,6 +61,7 @@ void MultiSwitch::decode(const uint8_t* const data, const uint8_t len) {
     }
     const uint8_t realm = data[0]; // 5
     const uint8_t cmd = data[1]; // 6
+#ifndef HAS_WM_MULTISWITCH
     if (realm == CRSF_COMMAND_SWITCH) { 
         DBGLN("MSW Realm SW: cmd: %d", cmd);
         if (mCb) {
@@ -231,7 +235,8 @@ void MultiSwitch::decode(const uint8_t* const data, const uint8_t len) {
             }
         }
     }
-    else if (realm == CRSF_COMMAND_CC) { // cruise controller
+#endif
+    if (realm == CRSF_COMMAND_CC) { // cruise controller
         DBGLN("SUMDV3 Realm CC: cmd: %d", cmd);
         if ((cmd == CRSF_SUBCMD_CC_SETCHANNEL) && (len >= 2 + CRSF_EXTRA_CHANNELS)) { // 16 channels as 8-bit
             mFlags = 0;

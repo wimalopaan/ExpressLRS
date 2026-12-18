@@ -23,6 +23,9 @@ private:
     void loadMappingChannelFields();
     void luaparamMappingChannelOut(propertiesCommon *item, uint8_t arg);
     void luaparamSetFailsafe(propertiesCommon *item, uint8_t arg);
+#if defined(WMEXTENSION) && defined(WMMULTISWITCH) && defined(TARGET_RX) && defined(PLATFORM_ESP32)
+    void registerMultiswitchParameters();
+#endif
 
 #if defined(WMEXTENSION) && defined(TARGET_RX)
     MultiSwitch msw;

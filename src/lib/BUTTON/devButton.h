@@ -21,3 +21,6 @@ void registerButtonFunction(action_e action, ButtonAction_fn function);
 size_t button_GetActionCnt();
 // Stop reading GPIO_PIN_BUTTON because another device (e.g. PWM output) now drives it
 void buttonReleasePin();
+#if defined(TARGET_RX) && defined(PLATFORM_ESP32) && defined(WMEXTENSION) && defined(WMMULTISWITCH) && defined(WMESPNOW) && defined(WMESPNOW_SLAVE)
+void buttonIgnoreUntilRelease();
+#endif

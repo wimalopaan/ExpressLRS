@@ -198,8 +198,15 @@ pwm_channel_t PWMController::allocate(uint8_t pin, uint32_t frequency, pwm_polar
         return channel | MCPWM_CHANNEL_FLAG;
     }
 #endif
-    // 2. try for a LEDC channel
-    for (int ch = 0; ch < LEDC_CHANNELS; ch++)
+    return allocateLedc(pin, frequency, polarity);
+}
+
+pwm_channel_t PWMController::allocateLedc(uint8_t pin, uint32_t frequency, pwm_polarity_t polarity)
+{
+    const bool inverted = polarity != PWM_POLARITY_NORMAL;
+    if (inverted)
+        digitalWrite(pin, polarity == PWM_POLARITY_INVERTED ? HIGH : LOW);
+    for (int ch = 0; ch < LEDC_CHANNELS && ch < SOC_LEDC_CHANNEL_NUM; ch++)
     {
         if (ledc_config[ch].resolution_bits == 0)
         {

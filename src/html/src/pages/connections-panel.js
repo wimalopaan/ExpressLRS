@@ -194,6 +194,8 @@ class ConnectionsPanel extends LitElement {
             modes.push(features & 64 ? 'Serial2 TX' : undefined)
             modes.push(features & 128 ? 'Serial3 RX' : undefined)
             modes.push(features & 256 ? 'Serial3 TX' : undefined)
+            modes.push(features & 512 ? 'MultiSwitch' : undefined)
+            modes.push(features & 1024 ? 'Switch Status' : undefined)
             const selectedMode = modes[mode] ? mode : 0
 
             htmlFields.push(html`
@@ -237,7 +239,7 @@ class ConnectionsPanel extends LitElement {
         selects.forEach((select, index) => {
             select.querySelectorAll('option').forEach(opt => {
                 const value = Number.parseInt(opt.value)
-                opt.disabled = value > PWM_MODE_SERIAL &&
+                opt.disabled = value > PWM_MODE_SERIAL && value !== 18 &&
                     selects.some((other, otherIndex) => otherIndex !== index && Number.parseInt(other.value) === value)
             })
         })

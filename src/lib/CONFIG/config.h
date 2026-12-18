@@ -349,6 +349,12 @@ public:
 
     void Load();
     uint32_t Commit();
+#if defined(WMEXTENSION) && defined(WMMULTISWITCH) && defined(TARGET_RX) && defined(PLATFORM_ESP32)
+    void CommitMultiswitch();
+#if defined(WMESPNOW) && defined(WMESPNOW_SLAVE)
+    void SelectMultiswitchTransport();
+#endif
+#endif
 
     // Getters
     bool     GetIsBound() const;

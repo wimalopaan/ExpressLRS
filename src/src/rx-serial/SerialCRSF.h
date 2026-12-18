@@ -6,8 +6,8 @@
 
 class SerialCRSF final : public SerialIO, public CRSFConnector {
 public:
-    explicit SerialCRSF(Stream &out, Stream &in)
-        : SerialIO(&out, &in)
+    explicit SerialCRSF(Stream &out, Stream &in, bool multiswitchInput = false)
+        : SerialIO(&out, &in), multiswitchInput(multiswitchInput)
     {
         crsfRouter.addConnector(this);
     }
@@ -22,6 +22,7 @@ public:
     bool sendImmediateRC() override { return true; }
 
 private:
+    const bool multiswitchInput;
     CRSFParser crsfParser;
 
     void processBytes(uint8_t *bytes, uint16_t size) override;

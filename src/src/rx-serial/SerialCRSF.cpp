@@ -4,11 +4,14 @@
 #include "common.h"
 #include "device.h"
 #include "msp2crsf.h"
+#if defined(WMEXTENSION) && defined(WMMULTISWITCH)
+#include "WmMultiSwitchDevice.h"
+#endif
 
 void SerialCRSF::forwardMessage(const crsf_header_t *message)
 {
     // No MSP data to the FC if team-race is selected and the correct model is not selected
-    if (teamraceHasModelMatch)
+    if (teamraceHasModelMatch || multiswitchInput)
     {
         auto *data = (uint8_t *)message;
         const uint8_t totalBufferLen = data[CRSF_TELEMETRY_LENGTH_INDEX] + CRSF_FRAME_NOT_COUNTED_BYTES;
@@ -205,7 +208,14 @@ uint32_t SerialCRSF::sendRCFrame(bool frameAvailable, bool frameMissed, uint32_t
 
 void SerialCRSF::processBytes(uint8_t *bytes, const uint16_t size)
 {
-    crsfParser.processBytes(this, bytes, size, [](const crsf_header_t *message) {
+    crsfParser.processBytes(this, bytes, size, [this](const crsf_header_t *message) {
+#ifdef HAS_WM_MULTISWITCH
+        if (multiswitchInput)
+        {
+            WmMultiSwitch::receiveUart(message);
+            return;
+        }
+#endif
         if (message->type == CRSF_FRAMETYPE_BATTERY_SENSOR)
         {
             crsfBatterySensorDetected = true;

@@ -6,6 +6,9 @@
 #include "OTA.h"
 #include "helpers.h"
 #include "logging.h"
+#if defined(WMEXTENSION) && defined(WMMULTISWITCH)
+#include "WmMultiSwitchDevice.h"
+#endif
 
 #if defined(PLATFORM_ESP32)
 #include <mbedtls/md5.h> // for SetBindPhrase()
@@ -884,6 +887,9 @@ void RxConfig::Load()
 {
     m_modified = 0;
     m_eeprom->Get(0, m_config);
+#ifdef HAS_WM_MULTISWITCH
+    WmMultiSwitch::load(*m_eeprom);
+#endif
 
     uint32_t version = 0;
     if ((m_config.version & CONFIG_MAGIC_MASK) == RX_CONFIG_MAGIC)
@@ -1246,6 +1252,19 @@ RxConfig::Commit()
     return changes;
 }
 
+#ifdef HAS_WM_MULTISWITCH
+void RxConfig::CommitMultiswitch()
+{
+    WmMultiSwitch::save(*m_eeprom);
+}
+#if defined(WMESPNOW) && defined(WMESPNOW_SLAVE)
+void RxConfig::SelectMultiswitchTransport()
+{
+    WmMultiSwitch::selectTransport(*m_eeprom);
+}
+#endif
+#endif
+
 // Setters
 void
 RxConfig::SetUID(uint8_t uid[UID_LEN])
@@ -1390,6 +1409,9 @@ RxConfig::SetDefaults(bool commit)
 
     if (commit)
     {
+#ifdef HAS_WM_MULTISWITCH
+        WmMultiSwitch::resetStorage(*m_eeprom);
+#endif
         // Prevent rebinding to the flashed UID on first boot
         m_config.flash_discriminator = firmwareOptions.flash_discriminator;
         m_modified |= EVENT_CONFIG_MODEL_CHANGED;
