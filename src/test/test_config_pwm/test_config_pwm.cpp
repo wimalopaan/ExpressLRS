@@ -25,7 +25,7 @@ static constexpr uint32_t OTHER_FIELDS = ~MODE_BITS;
 
 void test_mode_round_trips_all_modes()
 {
-    for (uint8_t mode = som50Hz; mode <= somSerial2TX; mode++)
+    for (uint8_t mode = som50Hz; mode <= somMultiStatus; mode++)
     {
         rx_config_pwm_t pwm;
         pwm.raw = OTHER_FIELDS;

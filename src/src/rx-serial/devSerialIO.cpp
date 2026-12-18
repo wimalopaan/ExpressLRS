@@ -10,6 +10,10 @@
 #include "device.h"
 #include "devWIFI.h"
 #include "SecondarySerial.h"
+#if defined(WMEXTENSION) && defined(WMMULTISWITCH) && defined(PLATFORM_ESP32)
+#include "devServoOutput.h"
+#include "RxRadioMode.h"
+#endif
 #if defined(WMEXTENSION) && defined(WMESPNOW) && defined(WMESPNOW_SLAVE)
 #include "RxRadioMode.h"
 #endif
@@ -116,6 +120,10 @@ static uint32_t getOutputPins(const devserial_ctx_t *ctx)
 
 static void reconfigure(const devserial_ctx_t *ctx)
 {
+#if defined(WMEXTENSION) && defined(WMMULTISWITCH) && defined(PLATFORM_ESP32)
+    servoReleaseChangedMultiswitchPins();
+    if (isMultiswitchUartMode()) return;
+#endif
 #if defined(PLATFORM_ESP32)
     if (ctx->port != nullptr)
     {
@@ -379,6 +387,9 @@ void handleSerialIO()
 }
 static int timeout(devserial_ctx_t *ctx)
 {
+#if defined(WMEXTENSION) && defined(WMMULTISWITCH) && defined(PLATFORM_ESP32)
+    if (isMultiswitchUartMode()) return DURATION_NEVER;
+#endif
     if (*(ctx->io) == nullptr)
     {
         return NO_SERIALIO_INTERVAL;

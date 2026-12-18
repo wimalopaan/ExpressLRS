@@ -1,6 +1,9 @@
 #include "device.h"
 
 #include "deferred.h"
+#if defined(WMEXTENSION) && defined(WMMULTISWITCH)
+#include "WmMultiSwitchDevice.h"
+#endif
 
 #include <AsyncJson.h>
 #include <ArduinoJson.h>
@@ -175,6 +178,12 @@ void setWifiUpdateMode()
 // configured over WiFi.
 void setWifiUpdateModeLinkActive()
 {
+#ifdef HAS_WM_MULTISWITCH
+  if (isMultiswitchUartMode()) {
+    setWifiUpdateMode();
+    return;
+  }
+#endif
 #if defined(WMEXTENSION) && defined(WMESPNOW)
   if (EspNowConnector::enabled()) {
     // The updater can change the Wi-Fi channel and must not interrupt an armed ESP-NOW link.
@@ -657,6 +666,13 @@ static void GetConfiguration(AsyncWebServerRequest *request)
                  !isPrimarySerialPin(pin)) features |= 384; // Both Serial2 (Serial3) RX/TX supported (on any pin the primary Serial doesn't always use)
       }
       #endif
+#ifdef HAS_WM_MULTISWITCH
+      if (pin != UNDEF_PIN && !isPrimarySerialPin(pin))
+      {
+        if (ch < WmMultiSwitch::Outputs) features |= 512;
+        if (pin != GPIO_PIN_BUTTON) features |= 1024;
+      }
+#endif
       channel["features"] = features;
     }
     if (GPIO_PIN_RCSIGNAL_RX != UNDEF_PIN && GPIO_PIN_RCSIGNAL_TX != UNDEF_PIN)
@@ -895,6 +911,9 @@ static void UpdateConfiguration(AsyncWebServerRequest *request, JsonVariant &jso
     if (OPT_PWM_OUT_ONLY && mode >= somSerial
 #if defined(WMEXTENSION)
         && mode != somPwm
+#endif
+#ifdef HAS_WM_MULTISWITCH
+        && mode != somMultiSwitch && mode != somMultiStatus
 #endif
     )
     {

@@ -5,12 +5,16 @@
 #include "RXEndpoint.h"
 #include "FHSS.h"
 #include "POWERMGNT.h"
+#include "RxRadioMode.h"
 #include "config.h"
 #include "deferred.h"
 #include "devServoOutput.h"
 #include "helpers.h"
 #include "rxtx_intf.h"
 #include "logging.h"
+#if defined(WMEXTENSION) && defined(WMMULTISWITCH)
+#include "WmMultiSwitchDevice.h"
+#endif
 
 #define RX_HAS_SERIAL1 (GPIO_PIN_SERIAL1_TX != UNDEF_PIN || OPT_HAS_SERVO_OUTPUT)
 #if defined(HAS_SERIAL3)
@@ -35,6 +39,9 @@ static char modelString[] = "000";
 static char pwmModes[] = "50Hz;60Hz;100Hz;160Hz;333Hz;400Hz;10kHzDuty;On/Off;DShot;DShot 3D;Serial RX;Serial TX;I2C SCL;I2C SDA;Disabled;Serial2 RX;Serial2 TX"
 #if defined(HAS_SERIAL3)
     ";Serial3 RX;Serial3 TX"
+#endif
+#ifdef HAS_WM_MULTISWITCH
+    ";;MultiSwitch;Switch Status"
 #endif
     ;
 
@@ -259,6 +266,10 @@ static commandParameter luaBindMode = {
 
 static uint8_t sanitizePwmMode(uint8_t mode)
 {
+#ifdef HAS_WM_MULTISWITCH
+    if (mode == somMultiSwitch || mode == somMultiStatus)
+        return mode;
+#endif
 #if defined(WMEXTENSION)
     if (mode == somPwm)
         return mode;
@@ -459,6 +470,22 @@ void RXEndpoint::luaparamMappingChannelOut(propertiesCommon *item, uint8_t arg)
     appendSecondarySerialOptions(arg - 1, "Serial3", GPIO_PIN_SERIAL2_RX, GPIO_PIN_SERIAL2_TX, somSerial2RX, somSerial2TX);
 #endif
 #endif
+
+#ifdef HAS_WM_MULTISWITCH
+#if !defined(HAS_SERIAL3)
+    strcat(pwmModes, no2Options);
+#endif
+    const int8_t pin = GPIO_PIN_PWM_OUTPUTS[arg - 1];
+    if (pin != UNDEF_PIN && !isPrimarySerialPin(pin))
+    {
+        strcat(pwmModes, arg <= WmMultiSwitch::Outputs ? ";MultiSwitch" : ";");
+        bool statusAvailable = pin != GPIO_PIN_BUTTON;
+        for (unsigned ch = 0; ch < GPIO_PIN_PWM_OUTPUTS_COUNT; ++ch)
+            if (ch != unsigned(arg - 1) && config.GetPwmChannel(ch)->getMode() == somMultiStatus)
+                statusAvailable = false;
+        if (statusAvailable) strcat(pwmModes, ";Switch Status");
+    }
+#endif
     
     // trim off trailing semicolons (assumes pwmModes has at least 1 non-semicolon)
     for (auto lastPos = strlen(pwmModes)-1; pwmModes[lastPos] == ';'; lastPos--)
@@ -579,68 +606,72 @@ static void luaparamSetPower(propertiesCommon* item, uint8_t arg)
 
 void RXEndpoint::registerParameters()
 {
-  registerParameter(&luaSerialProtocol, [](propertiesCommon* item, uint8_t arg){
-    config.SetSerialProtocol((eSerialProtocol)arg);
-  });
+  if (!isMultiswitchUartMode())
+  {
+    registerParameter(&luaSerialProtocol, [](propertiesCommon* item, uint8_t arg){
+      config.SetSerialProtocol((eSerialProtocol)arg);
+    });
 
 #if defined(PLATFORM_ESP32)
-  if (RX_HAS_SERIAL1)
-  {
-    registerParameter(&luaSerial1Protocol, [](propertiesCommon* item, uint8_t arg){
-      config.SetSerial1Protocol((eSerial1Protocol)arg);
-    });
-  }
+    if (RX_HAS_SERIAL1)
+    {
+      registerParameter(&luaSerial1Protocol, [](propertiesCommon* item, uint8_t arg){
+        config.SetSerial1Protocol((eSerial1Protocol)arg);
+      });
+    }
 #endif
 #if defined(HAS_SERIAL3)
-  if (RX_HAS_SERIAL2)
-  {
-    registerParameter(&luaSerial2Protocol, [](propertiesCommon* item, uint8_t arg){
-      config.SetSerial2Protocol((eSerial1Protocol)arg);
-    });
-  }
+    if (RX_HAS_SERIAL2)
+    {
+      registerParameter(&luaSerial2Protocol, [](propertiesCommon* item, uint8_t arg){
+        config.SetSerial2Protocol((eSerial1Protocol)arg);
+      });
+    }
 #endif
 
-  
-  registerParameter(&luaSBUSFailsafeMode, [](propertiesCommon* item, uint8_t arg){
-    config.SetFailsafeMode((eFailsafeMode)arg);
-  });
+    registerParameter(&luaSBUSFailsafeMode, [](propertiesCommon* item, uint8_t arg){
+      config.SetFailsafeMode((eFailsafeMode)arg);
+    });
 
-  registerParameter(&luaTargetSysId, [](propertiesCommon* item, uint8_t arg){
-    config.SetTargetSysId((uint8_t)arg);
-  });
-  registerParameter(&luaSourceSysId, [](propertiesCommon* item, uint8_t arg){
-    config.SetSourceSysId((uint8_t)arg);
-  });
+    registerParameter(&luaTargetSysId, [](propertiesCommon* item, uint8_t arg){
+      config.SetTargetSysId((uint8_t)arg);
+    });
+    registerParameter(&luaSourceSysId, [](propertiesCommon* item, uint8_t arg){
+      config.SetSourceSysId((uint8_t)arg);
+    });
+  }
 
-  if (GPIO_PIN_ANT_CTRL != UNDEF_PIN)
+  if (isRadioEnabled() && GPIO_PIN_ANT_CTRL != UNDEF_PIN)
   {
     registerParameter(&luaAntennaMode, [](propertiesCommon* item, uint8_t arg){
       config.SetAntennaMode(arg);
     });
   }
 
-  if (GPIO_PIN_ANT_GROUP != UNDEF_PIN)
+  if (isRadioEnabled() && GPIO_PIN_ANT_GROUP != UNDEF_PIN)
   {
     registerParameter(&luaAntennaGroup, [](propertiesCommon* item, uint8_t arg){
       config.SetAntennaGroup(arg);
     });
   }
 
-  if (POWERMGNT::getMinPower() != POWERMGNT::getMaxPower())
+  if (isRadioEnabled() && POWERMGNT::getMinPower() != POWERMGNT::getMaxPower())
   {
     filterOptions(&luaTlmPower, POWERMGNT::getMinPower(), POWERMGNT::getMaxPower(), strPowerLevels);
     strcat(strPowerLevels, ";MatchTX ");
     registerParameter(&luaTlmPower, &luaparamSetPower);
   }
 
-  // Teamrace
-  registerParameter(&luaTeamraceFolder);
-  registerParameter(&luaTeamraceChannel, [](propertiesCommon* item, uint8_t arg) {
-    config.SetTeamraceChannel(arg + AUX2);
-  }, luaTeamraceFolder.common.id);
-  registerParameter(&luaTeamracePosition, [](propertiesCommon* item, uint8_t arg) {
-    config.SetTeamracePosition(arg);
-  }, luaTeamraceFolder.common.id);
+  if (!isMultiswitchUartMode())
+  {
+    registerParameter(&luaTeamraceFolder);
+    registerParameter(&luaTeamraceChannel, [](propertiesCommon* item, uint8_t arg) {
+      config.SetTeamraceChannel(arg + AUX2);
+    }, luaTeamraceFolder.common.id);
+    registerParameter(&luaTeamracePosition, [](propertiesCommon* item, uint8_t arg) {
+      config.SetTeamracePosition(arg);
+    }, luaTeamraceFolder.common.id);
+  }
 
   if (OPT_HAS_SERVO_OUTPUT)
   {
@@ -659,20 +690,26 @@ void RXEndpoint::registerParameters()
     registerParameter(&luaSetFailsafe, [&](propertiesCommon* item, uint8_t arg) {
         luaparamSetFailsafe(item, arg);
     });
+#ifdef HAS_WM_MULTISWITCH
+    registerMultiswitchParameters();
+#endif
   }
 
-  registerParameter(&luaBindStorage, [](propertiesCommon* item, uint8_t arg) {
-    config.SetBindStorage((rx_config_bindstorage_t)arg);
-  });
-  registerParameter(&luaBindMode, [this](propertiesCommon* item, uint8_t arg){
-    // Complete when TX polls for status i.e. going back to idle, because we're going to lose connection
-    if (arg == lcsQuery) {
-      deferExecutionMillis(200, EnterBindingModeSafely);
-    }
-    sendCommandResponse(&luaBindMode, arg < 5 ? lcsExecuting : lcsIdle, arg < 5 ? "Entering..." : "");
-  });
+  if (isRadioEnabled())
+  {
+    registerParameter(&luaBindStorage, [](propertiesCommon* item, uint8_t arg) {
+      config.SetBindStorage((rx_config_bindstorage_t)arg);
+    });
+    registerParameter(&luaBindMode, [this](propertiesCommon* item, uint8_t arg){
+      // Complete when TX polls for status i.e. going back to idle, because we're going to lose connection
+      if (arg == lcsQuery) {
+        deferExecutionMillis(200, EnterBindingModeSafely);
+      }
+      sendCommandResponse(&luaBindMode, arg < 5 ? lcsExecuting : lcsIdle, arg < 5 ? "Entering..." : "");
+    });
 
-  registerParameter(&luaModelNumber);
+    registerParameter(&luaModelNumber);
+  }
   registerParameter(&luaELRSversion);
 }
 
@@ -686,59 +723,66 @@ static void updateBindModeLabel()
 
 void RXEndpoint::updateParameters()
 {
-  setTextSelectionValue(&luaSerialProtocol, config.GetSerialProtocol());
-#if defined(PLATFORM_ESP32)
-  if (RX_HAS_SERIAL1)
+  if (!isMultiswitchUartMode())
   {
-    setTextSelectionValue(&luaSerial1Protocol, config.GetSerial1Protocol());
-  }
+    setTextSelectionValue(&luaSerialProtocol, config.GetSerialProtocol());
+#if defined(PLATFORM_ESP32)
+    if (RX_HAS_SERIAL1)
+    {
+      setTextSelectionValue(&luaSerial1Protocol, config.GetSerial1Protocol());
+    }
 #endif
 #if defined(HAS_SERIAL3)
-  if (RX_HAS_SERIAL2)
-  {
-    setTextSelectionValue(&luaSerial2Protocol, config.GetSerial2Protocol());
-  }
+    if (RX_HAS_SERIAL2)
+    {
+      setTextSelectionValue(&luaSerial2Protocol, config.GetSerial2Protocol());
+    }
 #endif
 
-  setTextSelectionValue(&luaSBUSFailsafeMode, config.GetFailsafeMode());
+    setTextSelectionValue(&luaSBUSFailsafeMode, config.GetFailsafeMode());
+    setTextSelectionValue(&luaTeamraceChannel, config.GetTeamraceChannel() - AUX2);
+    setTextSelectionValue(&luaTeamracePosition, config.GetTeamracePosition());
+  }
 
-  if (GPIO_PIN_ANT_CTRL != UNDEF_PIN)
+  if (isRadioEnabled() && GPIO_PIN_ANT_CTRL != UNDEF_PIN)
   {
     setTextSelectionValue(&luaAntennaMode, config.GetAntennaMode());
   }
 
-  if (GPIO_PIN_ANT_GROUP != UNDEF_PIN)
+  if (isRadioEnabled() && GPIO_PIN_ANT_GROUP != UNDEF_PIN)
   {
     setTextSelectionValue(&luaAntennaGroup, config.GetAntennaGroup());
   }
 
-  if (MinPower != MaxPower)
+  if (isRadioEnabled() && MinPower != MaxPower)
   {
     // The last item (for MatchTX) will be MaxPower - MinPower + 1
     uint8_t luaPwrVal = (config.GetPower() == PWR_MATCH_TX) ? POWERMGNT::getMaxPower() + 1 : config.GetPower();
     setTextSelectionValue(&luaTlmPower, luaPwrVal - POWERMGNT::getMinPower());
   }
 
-  // Teamrace
-  setTextSelectionValue(&luaTeamraceChannel, config.GetTeamraceChannel() - AUX2);
-  setTextSelectionValue(&luaTeamracePosition, config.GetTeamracePosition());
-
   if (OPT_HAS_SERVO_OUTPUT)
   {
     loadMappingChannelFields();
   }
 
-  if (config.GetModelId() == 255)
+  if (isRadioEnabled())
   {
-    setStringValue(&luaModelNumber, "Off");
+    if (config.GetModelId() == 255)
+    {
+      setStringValue(&luaModelNumber, "Off");
+    }
+    else
+    {
+      itoa(config.GetModelId(), modelString, 10);
+      setStringValue(&luaModelNumber, modelString);
+    }
+    setTextSelectionValue(&luaBindStorage, config.GetBindStorage());
+    updateBindModeLabel();
   }
-  else
-  {
-    itoa(config.GetModelId(), modelString, 10);
-    setStringValue(&luaModelNumber, modelString);
-  }
-  setTextSelectionValue(&luaBindStorage, config.GetBindStorage());
-  updateBindModeLabel();
+
+  if (isMultiswitchUartMode())
+    return;
 
   if (config.GetSerialProtocol() == PROTOCOL_MAVLINK)
   {

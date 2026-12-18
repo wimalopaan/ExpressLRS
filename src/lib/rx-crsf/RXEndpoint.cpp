@@ -11,6 +11,9 @@
 #endif
 #include "logging.h"
 #include "RXOTAConnector.h"
+#if defined(WMEXTENSION) && defined(WMMULTISWITCH)
+#include "WmMultiSwitchDevice.h"
+#endif
 
 extern void reset_into_bootloader();
 extern RXOTAConnector otaConnector;
@@ -27,6 +30,18 @@ RXEndpoint::RXEndpoint()
  */
 bool RXEndpoint::handleRaw(const CRSFConnector *connector, const crsf_header_t *message)
 {
+#ifdef HAS_WM_MULTISWITCH
+    if (message->type == CRSF_FRAMETYPE_COMMAND && message->frame_size >= 6)
+    {
+        const auto *ext = reinterpret_cast<const crsf_ext_header_t *>(message);
+        if (ext->payload[0] == CRSF_COMMAND_SWITCH)
+        {
+            if (!WmMultiSwitch::acceptsRouterInput(connector)) return true;
+            if (ext->dest_addr >= 0xc0 && ext->dest_addr <= 0xcf)
+                WmMultiSwitch::receive(message);
+        }
+    }
+#endif
     if (message->sync_byte == CRSF_ADDRESS_CRSF_RECEIVER && message->frame_size >= 4 && message->type == CRSF_FRAMETYPE_COMMAND)
     {
         // These commands come from the FC (passthrough/configurator), drop them if received over the air
@@ -75,16 +90,25 @@ void RXEndpoint::handleMessage(const crsf_header_t *message)
     {
         return;
     }
-    else if (message->type == CRSF_FRAMETYPE_COMMAND && extMessage->payload[0] == CRSF_COMMAND_SUBCMD_RX && extMessage->payload[1] == CRSF_COMMAND_SUBCMD_RX_BIND)
+    else if (message->type == CRSF_FRAMETYPE_COMMAND && message->frame_size >= 6 && extMessage->payload[0] == CRSF_COMMAND_SUBCMD_RX && extMessage->payload[1] == CRSF_COMMAND_SUBCMD_RX_BIND)
     {
         EnterBindingModeSafely();
     }
 #if defined(WMEXTENSION) && defined(TARGET_RX)
-    else if (message->type == CRSF_FRAMETYPE_COMMAND && ((extMessage->payload[0] == CRSF_COMMAND_SWITCH) || (extMessage->payload[0] == CRSF_COMMAND_CC))) {
-        // payload length without type, dest, orig and frame crc
-        const uint8_t payloadLen = (message->frame_size > 4) ? (message->frame_size - 4) : 0;
-        msw.decode((const uint8_t*)(&extMessage->payload[0]), payloadLen);
-    }   
+    else if (message->type == CRSF_FRAMETYPE_COMMAND && message->frame_size >= 6 &&
+             extMessage->payload[0] == CRSF_COMMAND_CC)
+    {
+        msw.decode(extMessage->payload, message->frame_size - 4);
+    }
+    else if (message->type == CRSF_FRAMETYPE_COMMAND && message->frame_size >= 6 &&
+             extMessage->payload[0] == CRSF_COMMAND_SWITCH)
+    {
+#ifdef HAS_WM_MULTISWITCH
+        WmMultiSwitch::receive(message);
+#else
+        msw.decode(extMessage->payload, message->frame_size - 4);
+#endif
+    }
 #endif
 #if defined(PLATFORM_ESP32)
     else if (message->type == CRSF_FRAMETYPE_MSP_RESP)

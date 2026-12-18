@@ -212,6 +212,8 @@ enum eServoOutputMode : uint8_t
     // Modes from 16 on need the fifth mode bit (rx_config_pwm_t modeHigh)
     somSerial2RX,   // 16: tertiary Serial RX (Serial3, UART2)
     somSerial2TX,   // 17: tertiary Serial TX (Serial3, UART2)
+    somMultiSwitch, // 18: WM multiswitch output
+    somMultiStatus, // 19: WM multiswitch status input
 };
 
 enum eServoOutputFailsafeMode : uint8_t

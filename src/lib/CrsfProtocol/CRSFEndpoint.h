@@ -5,7 +5,11 @@
 
 class CRSFConnector;
 
+#if defined(WMEXTENSION) && defined(WMMULTISWITCH) && defined(TARGET_RX) && defined(PLATFORM_ESP32)
+#define MAX_CRSF_PARAMETERS 80
+#else
 #define MAX_CRSF_PARAMETERS 64
+#endif
 
 class CRSFEndpoint {
 public:

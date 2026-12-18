@@ -25,6 +25,7 @@ enum class RxRadioMode
 {
     Ota,
     EspNowSlave,
+    MultiswitchUart,
     Invalid
 };
 
@@ -41,4 +42,9 @@ inline bool isRadioEnabled()
 inline bool isEspNowSlaveMode()
 {
     return rxRadioMode == RxRadioMode::EspNowSlave;
+}
+
+inline bool isMultiswitchUartMode()
+{
+    return rxRadioMode == RxRadioMode::MultiswitchUart;
 }

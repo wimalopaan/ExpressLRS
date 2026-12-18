@@ -37,6 +37,9 @@
 #include "rx_espnow.h"
 #endif
 #include "RxRadioMode.h"
+#if defined(WMEXTENSION) && defined(WMMULTISWITCH)
+#include "WmMultiSwitchDevice.h"
+#endif
 
 #include "devAnalogVbat.h"
 #include "devBaro.h"
@@ -1394,6 +1397,18 @@ static void updatePwmSerialDefined()
 
 static void setupSerial()
 {
+#ifdef HAS_WM_MULTISWITCH
+    if (isMultiswitchUartMode())
+    {
+        serialBaud = firmwareOptions.uart_baud;
+#if defined(ARDUINO_CORE_INVERT_FIX)
+        uart_set_line_inverse(0, UART_SIGNAL_INV_DISABLE);
+#endif
+        Serial.begin(serialBaud, SERIAL_8N1, GPIO_PIN_RCSIGNAL_RX, GPIO_PIN_RCSIGNAL_TX, false);
+        serialIO = new SerialCRSF(Serial, Serial, true);
+        return;
+    }
+#endif
     updatePwmSerialDefined();
 
     bool sbusSerialOutput = false;
@@ -1595,6 +1610,18 @@ static void setupConfigAndPocCheck()
     eeprom.Begin();
     config.SetStorageProvider(&eeprom); // Pass pointer to the Config class for access to storage
     config.Load();
+#if defined(HAS_WM_MULTISWITCH) && defined(WMESPNOW) && defined(WMESPNOW_SLAVE)
+    config.SelectMultiswitchTransport();
+    if (isMultiswitchUartMode())
+    {
+#if defined(DEBUG_LOG)
+        static NullStream silent;
+        BackpackOrLogStrm = &silent;
+#endif
+        webserverPreventAutoStart = true;
+        return;
+    }
+#endif
 
     // If bound, track number of plug/unplug cycles to go to binding mode in eeprom
     if (config.GetIsBound() && config.GetPowerOnCounter() < 3)
@@ -1888,7 +1915,7 @@ void EnterBindingModeSafely()
 
     if (!isRadioEnabled())
     {
-        DBGLN("RF binding unavailable; configure the ESP-NOW UID via Wi-Fi");
+        DBGLN("RF binding unavailable; starting Wi-Fi configuration");
         setWifiUpdateModeLinkActive();
         return;
     }
@@ -2020,6 +2047,10 @@ static void updateSwitchMode()
 
 static void CheckConfigChangePending()
 {
+#if defined(WMEXTENSION) && defined(WMMULTISWITCH) && defined(PLATFORM_ESP32)
+    if (!InBindingMode && connectionState < NO_CONFIG_SAVE_STATES)
+        config.CommitMultiswitch();
+#endif
     if (!isRadioEnabled())
     {
         if (config.IsModified() && connectionState < NO_CONFIG_SAVE_STATES)
@@ -2123,18 +2154,23 @@ void setup()
 #endif
         setupSerial();
 #if defined(PLATFORM_ESP32)
-        serial1Port.setup();
+        if (!isMultiswitchUartMode())
+        {
+            serial1Port.setup();
 #if defined(HAS_SERIAL3)
-        serial2Port.setup();
+            serial2Port.setup();
 #endif
+        }
 #endif
 
         devicesRegister(ui_devices, ARRAY_SIZE(ui_devices));
         devicesInit();
 
-        setupBindingFromConfig();
-
-        FHSSrandomiseFHSSsequence(OtaGetUidSeed());
+        if (!isMultiswitchUartMode())
+        {
+            setupBindingFromConfig();
+            FHSSrandomiseFHSSsequence(OtaGetUidSeed());
+        }
 
         setupRadio();
 
