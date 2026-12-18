@@ -53,6 +53,12 @@ ExpressLRS has the following features:
 
 with many more features on the way!
 
+### WM extensions
+
+See [WM-Erweiterungen](docs/WM-Erweiterungen.adoc) for this fork's build options,
+PlatformIO and ExpressLRS Configurator instructions, and setup guides for
+Multiswitch, ESP-NOW, ESCape32, and the other WM features (in German).
+
 ## Supported Hardware
 
 ExpressLRS currently supports hardware from a wide range of manufacturers. In principle, the targets listed in the [ExpressLRS Configurator](https://github.com/ExpressLRS/ExpressLRS-Configurator/releases/) are tested and supported hardware.
