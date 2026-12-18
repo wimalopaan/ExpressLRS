@@ -172,6 +172,17 @@ def wm_extensions_disable_for_native():
 
 wm_extensions_disable_for_native()
 
+device_name_override = os.environ.get("ELRS_DEVICE_NAME")
+if device_name_override is not None:
+    slave_defines = ("WMEXTENSION", "WMESPNOW", "WMESPNOW_SLAVE")
+    if isRX and all(any(re.search(rf"(^|\s)-D\s*{name}(=\S*)?(?=\s|$)", flag)
+                        for flag in build_flags) for name in slave_defines):
+        if not device_name_override.strip() or len(device_name_override.encode("utf-8")) > 16:
+            print_error("ELRS_DEVICE_NAME must be nonblank and at most 16 UTF-8 bytes")
+        env["DEVICE_NAME"] = device_name_override
+    else:
+        print("WARNING: ELRS_DEVICE_NAME is only supported for ESP-NOW slave builds; ignoring")
+
 def wm_tx_only_extensions():
     # TX-only WM extensions are ignored for RX targets
     global build_flags
