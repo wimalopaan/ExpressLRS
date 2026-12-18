@@ -200,17 +200,19 @@ bool isModuleFrame(const crsf_header_t *message)
     }
 }
 
+static void enqueueSwitch(const crsf_header_t *message, bool moduleFrame, size_t size)
+{
+    const auto *ext = reinterpret_cast<const crsf_ext_header_t *>(message);
+    enqueue(moduleFrame, ext->payload + 1, size);
+}
+
 void receive(const crsf_header_t *message)
 {
-    if (!commandsEnabled || message->type != CRSF_FRAMETYPE_COMMAND || message->frame_size < 6 ||
-        message->frame_size > CRSF_MAX_PACKET_LEN - 2) return;
-    const auto *ext = reinterpret_cast<const crsf_ext_header_t *>(message);
-    if (ext->payload[0] != CRSF_COMMAND_SWITCH) return;
-    const bool broadcast = ext->dest_addr == CRSF_ADDRESS_BROADCAST;
-    if (broadcast ? !isModuleFrame(message) : ext->orig_addr != CRSF_ADDRESS_RADIO_TRANSMITTER) return;
-    if (!broadcast && ext->payload[1] != Engine::Set && ext->payload[1] != Engine::Set4 &&
-        ext->payload[1] != Engine::Set4M && ext->payload[1] != Engine::Prop) return;
-    enqueue(broadcast, ext->payload + 1, message->frame_size - 5);
+    if (!commandsEnabled || message->type != CRSF_FRAMETYPE_COMMAND) return;
+    if (isModuleFrame(message))
+        enqueueSwitch(message, true, message->frame_size - 5);
+    else if (const size_t size = addressedSwitchPayloadSize(getSettings(), message))
+        enqueueSwitch(message, false, size);
 }
 
 bool acceptsRouterInput(const CRSFConnector *connector)
@@ -227,13 +229,18 @@ void receiveUart(const crsf_header_t *message)
     const auto now = millis();
     if (isUartRcFrame(message))
         uartLink.refresh(now);
-    else if (commandsEnabled && message->type == CRSF_FRAMETYPE_COMMAND && isUartSwitchCommand(getSettings(), message))
+    else if (commandsEnabled && message->type == CRSF_FRAMETYPE_COMMAND)
     {
-        uartLink.refresh(now);
-        receive(message);
+        if (isModuleFrame(message))
+        {
+            if (uartLink.active(now)) enqueueSwitch(message, true, message->frame_size - 5);
+        }
+        else if (const size_t size = addressedSwitchPayloadSize(getSettings(), message))
+        {
+            uartLink.refresh(now);
+            enqueueSwitch(message, false, size);
+        }
     }
-    else if (isModuleFrame(message) && uartLink.active(now))
-        receive(message);
 }
 
 bool uartConnected(uint32_t now)

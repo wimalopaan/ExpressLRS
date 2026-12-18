@@ -2,11 +2,24 @@
 
 #include "targets.h"
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 
 #define PACKED __attribute__((packed))
 
 #define CRSF_CRC_POLY 0xd5
+
+inline uint8_t crsfCommandCrc(const uint8_t *data, size_t size)
+{
+    uint8_t crc = 0;
+    while (size--)
+    {
+        crc ^= *data++;
+        for (unsigned bit = 0; bit < 8; ++bit)
+            crc = (crc << 1) ^ ((crc & 0x80) ? 0xba : 0);
+    }
+    return crc;
+}
 
 #define US_CHANNEL_VALUE_MIN            476     // stretch limit - changing this requires edits in getPwmFormData()
 #define US_CHANNEL_VALUE_EXT_MIN        880     // E.Limits min

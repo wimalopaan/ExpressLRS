@@ -181,29 +181,61 @@ static void uartRequiresLocalValidCommandsAndExpiresAcrossClockWrap()
     TEST_ASSERT_TRUE(link.active(0));
 }
 
-static void uartFramesQualifyOnlyForRcOrLocalSwitching()
+static void handsetBroadcastUsesTheLocalPayloadAddress()
 {
     Settings cfg;
     uint8_t command[] = {CRSF_SYNC_BYTE, 8, CRSF_FRAMETYPE_COMMAND,
                         CRSF_ADDRESS_CRSF_RECEIVER, CRSF_ADDRESS_RADIO_TRANSMITTER,
                         CRSF_COMMAND_SWITCH, Engine::Set, cfg.physical, 1, 0};
     const auto *frame = reinterpret_cast<const crsf_header_t *>(command);
-    TEST_ASSERT_TRUE(isUartSwitchCommand(cfg, frame));
+    TEST_ASSERT_EQUAL_UINT(3, addressedSwitchPayloadSize(cfg, frame));
     command[3] = CRSF_ADDRESS_BROADCAST;
-    TEST_ASSERT_FALSE(isUartSwitchCommand(cfg, frame));
-    command[3] = CRSF_ADDRESS_CRSF_RECEIVER;
+    TEST_ASSERT_EQUAL_UINT(3, addressedSwitchPayloadSize(cfg, frame));
+    command[7] = 42;
+    TEST_ASSERT_EQUAL_UINT(0, addressedSwitchPayloadSize(cfg, frame));
+    command[7] = cfg.physical;
+    command[6] = Engine::Mirror;
+    TEST_ASSERT_EQUAL_UINT(0, addressedSwitchPayloadSize(cfg, frame));
+    command[6] = Engine::Set;
     command[2] = CRSF_FRAMETYPE_PARAMETER_WRITE;
-    TEST_ASSERT_FALSE(isUartSwitchCommand(cfg, frame));
+    TEST_ASSERT_EQUAL_UINT(0, addressedSwitchPayloadSize(cfg, frame));
     TEST_ASSERT_FALSE(isUartRcFrame(frame));
     command[2] = CRSF_FRAMETYPE_COMMAND;
     command[1] = 7;
-    TEST_ASSERT_FALSE(isUartSwitchCommand(cfg, frame));
+    TEST_ASSERT_EQUAL_UINT(0, addressedSwitchPayloadSize(cfg, frame));
     command[4] = CRSF_ADDRESS_FLIGHT_CONTROLLER;
     command[1] = 8;
-    TEST_ASSERT_FALSE(isUartSwitchCommand(cfg, frame));
+    TEST_ASSERT_EQUAL_UINT(0, addressedSwitchPayloadSize(cfg, frame));
+}
 
+static void edgeTxCommandCrcIsValidatedAndNotPassedToTheEngine()
+{
+    Settings cfg;
+    Engine engine;
+    engine.configure(cfg);
+    engine.tick(1, true, 0xff);
+    uint8_t set4[] = {0xee, 10, 0x32, 0x00, 0xea, 0xa1, 0x07, 0x00, 0x00, 0x01, 0xc4, 0x9a};
+    const auto *frame = reinterpret_cast<const crsf_header_t *>(set4);
+    const auto size = addressedSwitchPayloadSize(cfg, frame);
+    TEST_ASSERT_EQUAL_UINT(4, size);
+    TEST_ASSERT_TRUE(engine.command(set4 + 6, size, false, 1));
+    engine.tick(1, true, 0xff);
+    TEST_ASSERT_EQUAL_UINT8(100, engine.duties()[0]);
+
+    set4[10] ^= 1;
+    TEST_ASSERT_EQUAL_UINT(0, addressedSwitchPayloadSize(cfg, frame));
+
+    const uint8_t set4m[] = {0xee, 14, 0x32, 0x00, 0xea, 0xa1, 0x09, 0x02, 42, 0, 0, 0, 0, 1, 0x48, 0x95};
+    frame = reinterpret_cast<const crsf_header_t *>(set4m);
+    TEST_ASSERT_EQUAL_UINT(8, addressedSwitchPayloadSize(cfg, frame));
+    cfg.physical = 8;
+    TEST_ASSERT_EQUAL_UINT(0, addressedSwitchPayloadSize(cfg, frame));
+}
+
+static void uartRequiresAnExactRcFrameLength()
+{
     uint8_t rc[28] = {CRSF_SYNC_BYTE, 24, CRSF_FRAMETYPE_RC_CHANNELS_PACKED};
-    frame = reinterpret_cast<const crsf_header_t *>(rc);
+    const auto *frame = reinterpret_cast<const crsf_header_t *>(rc);
     TEST_ASSERT_TRUE(isUartRcFrame(frame));
     rc[1] = 25;
     TEST_ASSERT_TRUE(isUartRcFrame(frame));
@@ -241,7 +273,9 @@ int main()
     RUN_TEST(freezeOnHoldAndClearPatternOnFailsafe);
     RUN_TEST(effectsCrossClockWrap);
     RUN_TEST(uartRequiresLocalValidCommandsAndExpiresAcrossClockWrap);
-    RUN_TEST(uartFramesQualifyOnlyForRcOrLocalSwitching);
+    RUN_TEST(handsetBroadcastUsesTheLocalPayloadAddress);
+    RUN_TEST(edgeTxCommandCrcIsValidatedAndNotPassedToTheEngine);
+    RUN_TEST(uartRequiresAnExactRcFrameLength);
     RUN_TEST(transportSelectionIgnoresInitialHoldBounceAndLongPress);
     return UNITY_END();
 }

@@ -967,6 +967,17 @@ void test_slave_address_aliasing_rewrites_heartbeat_and_filters_other_slaves()
     TEST_ASSERT_FALSE(EspNowProtocol::unaliasDestination(master, 1));
 }
 
+void test_slave_alias_keeps_both_command_checksums_valid()
+{
+    const uint8_t raw[] = {0xee, 10, 0x32, 0xd0, 0xea, 0xa1, 0x07, 0, 0, 1, 0x14, 0x17};
+    EspNowProtocol::Frame frame{Span<const uint8_t>{raw, sizeof(raw)}};
+    TEST_ASSERT_TRUE(EspNowProtocol::validFrame(frame.data.data(), frame.size));
+    TEST_ASSERT_TRUE(EspNowProtocol::unaliasDestination(frame, 0));
+    TEST_ASSERT_EQUAL_UINT8(CRSF_ADDRESS_CRSF_RECEIVER, frame.data[3]);
+    TEST_ASSERT_EQUAL_UINT8(0x28, frame.data[10]);
+    TEST_ASSERT_TRUE(EspNowProtocol::validFrame(frame.data.data(), frame.size));
+}
+
 void test_channel_codec_round_trips_and_uses_ch5_without_status_byte()
 {
     uint32_t channels[EspNowProtocol::RcChannels];
@@ -1197,6 +1208,7 @@ int main()
     RUN_TEST(test_packet_decoder_rejects_invalid_envelopes_without_replacing_output);
     RUN_TEST(test_packet_decoder_requires_rc_first_and_checks_all_crsf_frames);
     RUN_TEST(test_slave_address_aliasing_rewrites_heartbeat_and_filters_other_slaves);
+    RUN_TEST(test_slave_alias_keeps_both_command_checksums_valid);
     RUN_TEST(test_channel_codec_round_trips_and_uses_ch5_without_status_byte);
     RUN_TEST(test_slave_preserves_missing_channels_when_master_changes_mode);
     RUN_TEST(test_event_queue_round_trips_and_keeps_room_for_send_completion);

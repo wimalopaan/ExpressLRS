@@ -123,7 +123,11 @@ bool unaliasDestination(Frame &frame, const uint8_t slot)
         {
             if (i != slot)
                 return false;
+            const bool hasCommandCrc = frame.data[2] == CRSF_FRAMETYPE_COMMAND && frame.size >= 8 &&
+                crsfCommandCrc(frame.data.data() + 2, frame.size - 4) == frame.data[frame.size - 2];
             frame.data[3] = CRSF_ADDRESS_CRSF_RECEIVER;
+            if (hasCommandCrc)
+                frame.data[frame.size - 2] = crsfCommandCrc(frame.data.data() + 2, frame.size - 4);
             updateCrc(frame);
             return true;
         }
