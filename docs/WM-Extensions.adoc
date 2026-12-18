@@ -57,7 +57,7 @@ PLATFORMIO_BUILD_FLAGS=-DWMMULTISWITCH \
 PLATFORMIO_BUILD_FLAGS=-DWMESPNOW \
   pio run -e Unified_ESP32_2400_RX_via_UART
 
-# ESP32-C3 Multiswitch with ESP-NOW/direct CRSF UART and a custom device name
+# ESP32-C3 Multiswitch with ESP-NOW/direct CRSF UART and a custom base name
 ELRS_DEVICE_NAME='C3 Switch' \
   PLATFORMIO_BUILD_FLAGS='-DWMESPNOW -DWMESPNOW_SLAVE -DWMMULTISWITCH' \
   pio run -e Unified_ESP32C3_2400_RX_via_UART
@@ -112,8 +112,12 @@ Do not commit real binding phrases or Wi-Fi credentials.
   building from the local checkout.
 
 `ELRS_DEVICE_NAME` is a build environment variable, not a checkbox. Use the
-PlatformIO example above to set a custom CRSF device name for a slave build.
-The name must not be blank and can be at most 16 UTF-8 bytes long.
+PlatformIO example above to set a custom CRSF base name. The input must not be
+blank and can be at most 16 UTF-8 bytes long. A receiver build with
+`-DWMESPNOW_SLAVE` appends a space followed by `Slave` to the device name,
+even when `ELRS_DEVICE_NAME` is not set. The example appears as
+`C3 Switch Slave`. To fit the full name in 16 bytes, the firmware shortens
+the base name to at most 10 UTF-8 bytes if needed, without splitting a character.
 
 == ESP-NOW: an additional wireless link from the receiver
 

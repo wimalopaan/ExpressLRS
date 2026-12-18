@@ -280,6 +280,20 @@ bool options_init()
 
     // Product / Device Name
     options_LoadProductAndDeviceName(strmFlash);
+#if defined(TARGET_RX) && defined(WMEXTENSION) && defined(WMESPNOW) && defined(WMESPNOW_SLAVE)
+    constexpr char suffix[] = " Slave";
+    constexpr size_t maxBaseLen = ELRSOPTS_DEVICENAME_SIZE - (sizeof(suffix) - 1);
+    size_t len = strlen(device_name);
+    if (len > maxBaseLen)
+    {
+        len = maxBaseLen;
+        while (len > 0 && (static_cast<unsigned char>(device_name[len]) & 0xC0) == 0x80)
+        {
+            --len;
+        }
+    }
+    memcpy(device_name + len, suffix, sizeof(suffix));
+#endif
     // options.json
     options_LoadFromFlashOrFile(strmFlash);
     // hardware.json
