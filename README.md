@@ -55,9 +55,10 @@ with many more features on the way!
 
 ### WM extensions
 
-See [WM-Erweiterungen](docs/WM-Erweiterungen.adoc) for this fork's build options,
-PlatformIO and ExpressLRS Configurator instructions, and setup guides for
-Multiswitch, ESP-NOW, ESCape32, and the other WM features (in German).
+See [WM Extensions (English)](docs/WM-Extensions.adoc) or
+[WM-Erweiterungen (Deutsch)](docs/WM-Erweiterungen.adoc) for this fork's build
+options, PlatformIO and ExpressLRS Configurator instructions, and setup guides
+for Multiswitch, ESP-NOW, ESCape32, and the other WM features.
 
 ## Supported Hardware
 
