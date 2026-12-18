@@ -4,6 +4,8 @@
 :toc-title: Inhalt
 :toclevels: 2
 
+link:WM-Extensions.adoc[English version]
+
 Diese Anleitung gilt für den Branch `wmextensions` dieses Forks, nicht für
 eine offizielle ExpressLRS-Firmware. `WMEXTENSION` (Singular) schaltet die
 WM-Basis ein. Die meisten Profile des Forks binden die Vorgaben aus
@@ -176,7 +178,8 @@ direkt über CRSF-UART verwendet werden. Unter **Output Mapping** bzw. in der
 Weboberfläche die gewünschten Ausgänge auf **MultiSwitch** stellen und neu
 starten. Die Nummern 1–8 entsprechen den ersten acht Einträgen von
 `pwm_outputs`, nicht den RC-Kanälen. Keine Pins verwenden, die von RF, UART
-oder I²C belegt sind. Ein freier Pin aus derselben Liste kann als
+oder I²C belegt sind. Ohne Einträge in `pwm_outputs` erscheint das Lua-Menü
+**Multiswitch** nicht. Ein freier Pin aus derselben Liste kann als
 **Switch Status** einen Schalter gegen Masse einlesen (Pull-up, aktiv Low).
 
 === ESP-NOW / CRSF-UART am ESP32-C3 Super Mini
