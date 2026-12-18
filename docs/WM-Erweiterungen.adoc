@@ -280,7 +280,9 @@ Der Decoder akzeptiert `Set`, `Set4`, `Set4M` und `Prop`. Bei einem
 Standalone-Sender können die CRSF-Ziele `0xC0–0xCF` verwendet werden; die
 Schalt-/virtuelle Adresse steht im Nutzinhalt und wählt das Modul. Über ELRS
 kann man den Empfänger über `0xEC` oder einen ESP-NOW-Slave über seinen
-Slot-Alias adressieren. Die Status-Telemetrie sendet bei gültigem Link den
+Slot-Alias adressieren. Widgets können auch CRSF-Broadcasts (Ziel `0x00`)
+vom Handsender schicken: Die Schaltadresse im Nutzinhalt bestimmt weiterhin,
+welcher MultiSwitch reagiert (Vorgabe `0`). Die Status-Telemetrie sendet bei gültigem Link den
 Eingang etwa zweimal pro Sekunde als CRSF-Passthrough (`0x7F`, App-ID `6100`).
 Für Musterverkettung und Zustandsspiegelung über mehrere ESP-NOW-Slaves
 braucht auch der Master `WMMULTISWITCH`.
