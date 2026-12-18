@@ -99,8 +99,8 @@ typedef enum : uint8_t {
     CRSF_COMMAND_SUBCMD_RX = 0x10,
     #if defined(WMEXTENSION)
     CRSF_COMMAND_CC = 0xa0,
-    CRSF_COMMAND_SWITCH = 0xa1
     #endif
+    CRSF_COMMAND_SWITCH = 0xa1
 } crsf_command_e;
 
 typedef enum : uint8_t {
