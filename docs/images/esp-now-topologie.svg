@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 140" role="img" aria-labelledby="title description">
+  <title id="title">ESP-NOW-Topologie</title>
+  <desc id="description">Der Handsender sendet über ELRS-Funk zum Empfänger. Dieser dient als ESP-NOW-Master für bis zu vier Slaves.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0 L10 5 L0 10 Z" fill="#334155"/>
+    </marker>
+  </defs>
+  <rect x="1" y="1" width="838" height="138" rx="12" fill="#f8fafc" stroke="#cbd5e1"/>
+  <g stroke-width="2">
+    <rect x="20" y="50" width="180" height="68" rx="8" fill="#e2e8f0" stroke="#64748b"/>
+    <rect x="330" y="50" width="180" height="68" rx="8" fill="#dbeafe" stroke="#2563eb"/>
+    <rect x="640" y="50" width="180" height="68" rx="8" fill="#dcfce7" stroke="#15803d"/>
+    <g fill="none" stroke="#334155" marker-end="url(#arrow)">
+      <path d="M206 84 H322"/>
+      <path d="M516 84 H632"/>
+    </g>
+  </g>
+  <g font-family="system-ui, sans-serif" text-anchor="middle" fill="#0f172a">
+    <g font-size="17" font-weight="600">
+      <text x="110" y="80">Handsender</text>
+      <text x="420" y="80">ELRS-Empfänger</text>
+      <text x="730" y="80">ESP-NOW-Slaves</text>
+    </g>
+    <g font-size="15">
+      <text x="110" y="102">ELRS-TX</text>
+      <text x="420" y="102">ESP-NOW-Master</text>
+      <text x="730" y="102">bis zu vier</text>
+      <text x="265" y="69">ELRS-Funk</text>
+      <text x="575" y="69">ESP-NOW</text>
+    </g>
+  </g>
+</svg>

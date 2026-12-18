@@ -1,0 +1,384 @@
+= WM-Erweiterungen für ExpressLRS
+:lang: de
+:toc:
+:toc-title: Inhalt
+:toclevels: 2
+
+Diese Anleitung gilt für den Branch `wmextensions` dieses Forks, nicht für
+eine offizielle ExpressLRS-Firmware. `WMEXTENSION` (Singular) schaltet die
+WM-Basis ein. Die meisten Profile des Forks binden die Vorgaben aus
+link:../src/platformio.ini[`src/platformio.ini`] ein. Die Tabelle beschreibt den
+Stand dieser Vorgaben; eigene Build-Flags können davon abweichen.
+
+[cols="3,1,5",options="header"]
+|===
+| Build-Option | Vorgabe | Funktion
+
+| `WMEXTENSION` | Ein | WM-Basis: klassisches CRSF-Schalten und RGB, erweiterte Kanaldaten, SUMD V3, PWM-Modus `Disabled`.
+| `WMCRSF_CHAN_EXT` | Ein | 32-Kanal-Erweiterung für kompatible TX- und RX-Builds.
+| `WMSUMDV3_SWAP` | Ein | Legt bei SUMD V3 standardmäßig CH17–32 auf den ersten 16-Kanal-Block.
+| `WMCRSF_CH_OUT_CONCAT` | Ein | Gibt den normalen und den erweiterten CRSF-Kanalframe direkt nacheinander aus, falls beide freigegeben sind.
+| `WMCRSF_NO_HIGH_CHANNELS` | Ein | Unterdrückt den erweiterten CRSF-Kanalframe am seriellen Ausgang; schaltet weder den 32-Kanal-Funkmodus noch SUMD/SBUS ab.
+| `WMFILTER32`, `WMFILTER32W=500` | Ein | Glättet die in der erweiterten Full-Resolution-Implementierung empfangenen Kanäle.
+| `WMESCAPE32` | Ein | ESCape32-Protokoll und Web-Firmware-Update auf ESP32-Empfängern.
+| `WMESCAPE32_USE_SIMULTANEOUSLY` | Aus | Experimenteller gleichzeitiger ESCape32-Betrieb auf beiden zusätzlichen UARTs, sofern vorhanden.
+| `WMMULTISWITCH` | Aus | Neue Multiswitch-Anwendung auf ESP32-Empfängern; ersetzt den klassischen CRSF-Schaltdecoder.
+| `WMESPNOW` | Aus | ESP-NOW-Brücke auf einem ExpressLRS-Empfänger (Master).
+| `WMESPNOW_SLAVE` | Aus | Slave-fähiger Empfänger-Build; benötigt `WMESPNOW`. Zusammen mit `WMMULTISWITCH` ist auf HF-freier Hardware auch direktes CRSF-UART wählbar.
+| `WMESPNOW_TELEMETRY_BROADCAST` | Aus | Master leitet zusätzlich gewöhnliche CRSF-Telemetrie an Slaves weiter.
+| `WMRELAY` | Aus | CRSF-Adressumsetzung für einen separat verdrahteten ELRS-Repeater auf der TX-Seite.
+| `WMRXTX_ANALOG` | Aus | RX-Hardware mit TX-Firmware: lokale Eingänge, Kalibrierung und optionale Spannungsanzeige.
+|===
+
+`WMIOTLC59108` steht noch als auskommentierter Platzhalter in der Build-Datei.
+Der aktuelle Branch implementiert dafür keinen I²C-Portexpander. `WMSERIAL2`
+wird nicht mehr benötigt: **Serial3** kommt jetzt direkt aus ExpressLRS.
+
+== Bauen und Flashen
+
+=== PlatformIO
+
+Git und https://docs.platformio.org/en/latest/core/installation/index.html[PlatformIO Core]
+installieren, den Fork auf `wmextensions` auschecken und alle Kommandos aus dem
+`src`-Verzeichnis ausführen. Die Beispiele sind für Bash. Target, MCU, Funkchip,
+regulatorische Domäne und Flashmethode müssen zur jeweiligen Hardware passen.
+
+[source,sh]
+----
+cd src
+pio project config                   # Namen der verfügbaren Environments
+
+# ESP32-C3-Empfänger mit Multiswitch, normaler ELRS-Funkbetrieb
+PLATFORMIO_BUILD_FLAGS=-DWMMULTISWITCH \
+  pio run -e Unified_ESP32C3_2400_RX_via_UART
+
+# ELRS-Empfänger als ESP-NOW-Master
+PLATFORMIO_BUILD_FLAGS=-DWMESPNOW \
+  pio run -e Unified_ESP32_2400_RX_via_UART
+
+# ESP32-C3 Multiswitch mit ESP-NOW / direktem CRSF-UART und eigenem Gerätenamen
+ELRS_DEVICE_NAME='C3 Switch' \
+  PLATFORMIO_BUILD_FLAGS='-DWMESPNOW -DWMESPNOW_SLAVE -DWMMULTISWITCH' \
+  pio run -e Unified_ESP32C3_2400_RX_via_UART
+----
+
+Für Multiswitch-Broadcasts **zwischen** ESP-NOW-Slaves auch auf dem Master
+`-DWMMULTISWITCH` ergänzen. `pio run` baut nur; zum Flashen mit dem passenden
+UART-Target `-t upload` ergänzen. Das Build-Verzeichnis ist standardmäßig
+`src/.pio/build/<Environment>/`. Für ein WLAN-Update einer bereits lauffähigen
+Installation die passende WiFi-Methode bzw. das Firmware-Update der Weboberfläche
+verwenden. Bei einem generischen Target ohne passendes Geräteprofil kann man
+das Image ohne Hardwarelayout bauen (_Leave bare_) und das eigene Layout
+anschließend über die Weboberfläche einspielen.
+
+Private Einstellungen können in `src/super_defines.txt` stehen; die Datei
+ist von Git ignoriert und wird nach `src/user_defines.txt` gelesen. Eine Option
+pro Zeile. Für ESP-NOW dieselbe Binding Phrase auf dem Handsender-TX, dem
+Master-RX und den Slaves verwenden. Eine beispielhafte lokale Konfiguration:
+
+[listing]
+----
+-DMY_BINDING_PHRASE="Hier die eigene gemeinsame Bindphrase einsetzen"
+-DWMESPNOW
+-DWMESPNOW_SLAVE
+-DWMMULTISWITCH
+----
+
+Flags entweder als Aufrufoptionen oder in der Datei pflegen. Eine Option aus
+`super_defines.txt` gilt auch für andere Builds desselben Checkouts. Für mehrere
+Rollen getrennte Checkouts/Worktrees verwenden oder die Datei jeweils anpassen.
+Eine Vorgabe lässt sich mit `!-DNAME` entfernen, etwa
+`!-DWMCRSF_NO_HIGH_CHANNELS`. Keine echten Bindphrasen oder WLAN-Zugangsdaten
+einchecken.
+
+=== ExpressLRS Configurator
+
+. Im https://github.com/ExpressLRS/ExpressLRS-Configurator/releases[ExpressLRS Configurator]
+   als Firmwarequelle **Local** (lokaler Quellcode) wählen. Als Verzeichnis
+   `<Checkout>/src` angeben, also den Ordner mit `platformio.ini`. Eine
+   offizielle Versionsauswahl oder ein offizielles vorgebautes Image enthält
+   die WM-Erweiterungen nicht.
+. Die WM-Flags für die gewünschte Rolle vor dem Build als einzelne
+   `-D…`-Zeilen in `src/super_defines.txt` setzen. Alternativ können sie in
+   diesem lokalen Checkout in `[wm]` aktiviert werden. Der Configurator
+   erzeugt `user_defines.txt` aus seinen Formularoptionen; dort keine eigenen
+   WM-Flags von Hand hinterlegen. Die WM-Optionen sind keine Checkboxen im
+   Standard-Configurator.
+. Gerätekategorie, Target und Flashmethode passend zum Board wählen
+   (z. B. **UART** für die Erstinstallation). Die gemeinsame Binding Phrase
+   und die übrigen ExpressLRS-Optionen eintragen; eine ebenfalls in
+   `super_defines.txt` gesetzte Bindphrase vermeiden. **Build** erstellt
+   das Image, **Build & Flash** überträgt es direkt.
+. Für ein freies Board ohne passenden Eintrag im Configurator ein passendes
+   Unified-Target mit PlatformIO bauen und das Hardwarelayout separat setzen.
+   Dasselbe gilt, wenn der Configurator nur ein vorgebautes Image anbietet und
+   keinen lokalen Quellcode-Build ausführt.
+
+`ELRS_DEVICE_NAME` ist eine Umgebungsvariable des Build-Prozesses und keine
+WM-Checkbox. Für einen frei gewählten Namen beim Slave-Build ist der
+PlatformIO-Aufruf oben der direkte Weg. Der Name darf nicht leer sein und
+höchstens 16 UTF-8-Bytes umfassen.
+
+== ESP-NOW: zusätzlicher Funkweg ab dem Empfänger
+
+image::images/esp-now-topologie.svg[Handsender per ELRS-Funk zum Master und von dort per ESP-NOW zu bis zu vier Slaves]
+
+[cols="2,2,4",options="header"]
+|===
+| Aufgabe | Flags zusätzlich zu `WMEXTENSION` | Hardwarelayout
+
+| Master | `WMESPNOW` | Regulärer ELRS-Empfänger mit funktionsfähigem HF-Teil.
+| Slave | `WMESPNOW`, `WMESPNOW_SLAVE` | Board ohne externen HF-Teil: alle unten genannten HF-Pins weglassen oder auf `-1` setzen.
+| Umschaltbarer Multiswitch | `WMESPNOW`, `WMESPNOW_SLAVE`, `WMMULTISWITCH` | Ohne externen HF-Teil: ESP-NOW (Vorgabe) oder direktes CRSF-UART.
+| Normaler ELRS-Empfänger mit Slave-Build | Dieselben Flags wie Slave, optional `WMMULTISWITCH` | Vollständiges HF-Layout: startet als gewöhnlicher OTA-Empfänger, **nicht** als ESP-NOW-Master.
+|===
+
+Der Slave-Build wählt beim Start anhand von `hardware.json`. Fehlen **alle**
+HF-relevanten Zuordnungen, startet standardmäßig ESP-NOW; bei vollständiger
+Zuordnung startet immer OTA. Ein Teil-Layout oder Pinwerte unter `-1` sind
+ungültig. Der BOOT-Taster ändert nur auf HF-freier Hardware mit dem
+umschaltbaren Build den Transport, nicht die HF-Konfiguration.
+
+[cols="1,3",options="header"]
+|===
+| In `hardware.json` für einen Slave weglassen oder auf `-1` setzen | Schlüssel
+
+| Primärer Funkchip | `radio_sck`, `radio_miso`, `radio_mosi`, `radio_nss`, `radio_dio0`, `radio_dio1`, `radio_busy`, `radio_rst`
+| Zweiter Funkchip | `radio_nss_2`, `radio_dio0_2`, `radio_dio1_2`, `radio_busy_2`, `radio_rst_2`
+| Antenne, PA/LNA | `ant_ctrl`, `ant_group`, `power_enable`, `power_apc2`, `power_rxen`, `power_txen`, `power_rxen_2`, `power_txen_2`
+|===
+
+UART, LED, Taster und PWM gehören nicht zu dieser Prüfung. Am ESP32-C3
+SuperMini z. B. `serial_rx`, `serial_tx` und `pwm_outputs` passend zur
+tatsächlichen Verdrahtung setzen. Die feste UART-Belegung der separaten
+<<standalone-multiswitch,Standalone-Multiswitch-Firmware>> wird nicht übernommen.
+Im HF-freien Betrieb blendet das Empfängermenü HF-Einträge wie Antenne,
+Telemetrie-Sendeleistung, Bind-Modus und Model ID aus. Im OTA-Modus bleiben
+sie verfügbar.
+
+**Möglichkeiten und Grenzen:** Der Master überträgt bis zu 16 RC-Kanäle
+mit nominell 100 Hz auf Wi-Fi-Kanal 1. Wiederholungen können den Zyklus
+verlängern. Fehlende RC-Kanäle gelten nicht als gültige Maximalwerte; ohne
+frische RC-Daten (100 ms) geht der Slave in Failsafe. Erweiterte CRSF-Frames
+können in beide Richtungen laufen. Für gewöhnliche Telemetrie vom Master zu
+den Slaves ist `WMESPNOW_TELEMETRY_BROADCAST` auf dem Master nötig; es ändert
+nicht die Rückrichtung. Der Master vergibt beim Entdecken der Slaves die
+CRSF-Aliase `0xD0–0xD3`; sie sind Slot-Adressen, keine dauerhaften Geräte-IDs.
+Lokal hat der Slave weiterhin Empfängeradresse `0xEC`. Die Bind-UID dient der
+Gruppenzuordnung und ersetzt keine Authentifizierung oder Verschlüsselung.
+Master und Slave müssen dasselbe ESP-NOW-Protokoll unterstützen (hier v5).
+Bei verlorenem Sende-ACK können erweiterte Frames erneut ankommen.
+
+== Multiswitch: Schalt- und Lichtfunktionen am Empfänger
+
+`WMMULTISWITCH` kann über die normale ELRS-Strecke, als ESP-NOW-Slave oder
+direkt über CRSF-UART verwendet werden. Unter **Output Mapping** bzw. in der
+Weboberfläche die gewünschten Ausgänge auf **MultiSwitch** stellen und neu
+starten. Die Nummern 1–8 entsprechen den ersten acht Einträgen von
+`pwm_outputs`, nicht den RC-Kanälen. Keine Pins verwenden, die von RF, UART
+oder I²C belegt sind. Ein freier Pin aus derselben Liste kann als
+**Switch Status** einen Schalter gegen Masse einlesen (Pull-up, aktiv Low).
+
+=== ESP-NOW / CRSF-UART am ESP32-C3 Super Mini
+
+Für beide Transporte denselben ESP32-C3-RX-Build mit `WMEXTENSION`,
+`WMESPNOW`, `WMESPNOW_SLAVE` und `WMMULTISWITCH` verwenden. Alle HF-Pins
+weglassen. Für direktes UART braucht `hardware.json` zwei unterschiedliche
+Pins: z. B. `serial_rx: 20` und `serial_tx: 21`. TX und RX kreuzen,
+Masse verbinden und nichtinvertierte 3,3-V-Pegel verwenden. UART läuft mit
+8N1 und `rcvr-uart-baud` (Vorgabe 420000 Baud; beim Build über
+`-DRCVR_UART_BAUD=...` einstellbar). AirPort und zusätzliche serielle
+Schnittstellen werden für diesen Betriebsmodus nicht verwendet.
+
+Für den BOOT-Taster `button: 9` eintragen. Optional zeigt die Bord-LED
+mit `led: 8` und `led_red_invert: true` das zweisekündige Auswahlfenster
+durch schnelles Blinken an. GPIOs anhand der konkreten Platine prüfen
+und Taster, LED und UART nicht als Schaltausgänge belegen.
+
+Für acht Schaltausgänge in `hardware.json` die vorhandene `pwm_outputs`-Liste
+durch diese Zeile ersetzen:
+
+[source,json]
+----
+"pwm_outputs": [0, 1, 3, 4, 5, 6, 7, 10]
+----
+
+[cols="1,2,2",options="header"]
+|===
+| MultiSwitch-Ausgang | ESP32-C3-GPIO | Aufdruck am Super Mini
+
+| 1 | GPIO0  | `0`
+| 2 | GPIO1  | `1`
+| 3 | GPIO3  | `3`
+| 4 | GPIO4  | `4`
+| 5 | GPIO5  | `5`
+| 6 | GPIO6  | `6`
+| 7 | GPIO7  | `7`
+| 8 | GPIO10 | `10`
+|===
+
+Die Reihenfolge im Array bestimmt die Ausgangsnummer. In **Output Mapping**
+die Einträge 1–8 auf **MultiSwitch** stellen und neu starten. Beim Ableiten
+aus dem Profil *DIY C3 Super Mini 2400* zusätzlich `vbat: 0` entfernen:
+GPIO0 ist in diesem Beispiel Schaltausgang 1 und kein Spannungseingang mehr.
+GPIO8/9 bleiben für LED und BOOT reserviert, GPIO20/21 für CRSF-UART und
+GPIO18/19 für USB. GPIO2 bleibt als Strapping-Pin frei. Die Ausgänge liefern
+3,3-V-Logiksignale; Lasten über geeignete Treiber anschließen.
+
+. Gerät mit losgelassenem BOOT-Taster einschalten; nicht beim Reset halten,
+  da der ESP32-C3 sonst in den Downloadmodus starten kann.
+. Im Auswahlfenster BOOT kurz drücken und wieder loslassen (unter 500 ms).
+  Der andere Transport startet sofort und bleibt beim nächsten Start gewählt.
+. Ohne Tastendruck startet die zuletzt gespeicherte Auswahl. Werkseinstellung
+  ist ESP-NOW. Der Reset im Multiswitch-Menü ändert die Auswahl nicht;
+  ein Reset der gesamten Empfängerkonfiguration setzt sie zurück.
+
+ESP-NOW verwendet weiterhin die Binding Phrase des Masters. CRSF-UART
+braucht keine Binding Phrase. Einstellungen, Schaltausgänge und Status bleiben
+beim Wechsel erhalten. UART benötigt regelmäßig ein CRC-gültiges RC-Frame
+oder ein gültiges, lokal adressiertes Schaltkommando. Ohne solche Frames
+greift nach einer Sekunde der Multiswitch-Failsafe. Menüabfragen, fremde
+Adressen und Modul-Broadcasts halten die Verbindung nicht offen. Die RC-Frames
+dienen nur der Verbindungsüberwachung; reguläre Servoausgänge bleiben im
+UART-Modus inaktiv. WLAN startet dort nicht automatisch. Nach dem Auswahlfenster
+BOOT etwa fünf Sekunden halten, um in den WLAN-Konfigurationsmodus zu
+wechseln; währenddessen ist die Schaltsteuerung deaktiviert.
+
+=== ESP-NOW / CRSF-UART am RadioMaster ER6 und ER8
+
+Das passende Empfängerprofil mit denselben vier Flags für `Unified_ESP32_2400_RX`
+bauen und flashen. In der Empfänger-Weboberfläche unter **Hardware Layout**
+die vorhandene `hardware.json` herunterladen und sichern. Aus einer Kopie
+alle oben aufgeführten HF-Pinzuordnungen entfernen (beim ER6/ER8 u. a.
+`radio_*`, `ant_ctrl` und `power_txen`); `pwm_outputs` unverändert lassen.
+Die Profile verwenden `serial_rx: 3`, `serial_tx: 1` und `button: 0`.
+Die geänderte Datei hochladen und neu starten. UART am seriellen Anschluss
+über gekreuzte RX/TX-Leitungen und gemeinsame Masse verbinden (3,3-V-Logik).
+Den Taster erst *nach* dem Einschalten innerhalb von zwei Sekunden kurz
+drücken: GPIO0 ist ein Boot-Strapping-Pin. Das Auswahlfenster gilt auch
+ohne Blinksignal; die RGB-LED der Serienprofile zeigt es nicht an.
+Nach der Umschaltung die gewünschten PWM-Ausgänge als **MultiSwitch** zuordnen.
+
+=== Multiswitch-Menü
+
+[cols="1,3",options="header"]
+|===
+| Eintrag im Lua-Menü **Multiswitch** | Funktion
+
+| **Switch Address**, **Virtual Address** | Vorgaben `0` und `1`. Unterschiedliche Adressen wählen; mehrere Module mit eigenen Adressen unterscheiden.
+| **Outputs** | Digital, lokaler PWM-Tastgrad, proportionaler Remote-PWM oder globaler × individueller Tastgrad. Dazu Dauerlicht, Intervall/Mehrfachblitz oder Morse und optional **Follow Master**. PWM läuft mit 10 kHz; der ESP32-C3 hat höchstens sechs LEDC-Kanäle, andere PWM-Ausgänge können davon bereits welche belegen. Digitalausgänge benötigen keinen LEDC-Kanal.
+| **Virtual Groups** (V1–V4) | Je bis zu vier Ausgänge zusammen schalten. Zugeordnete Ausgänge werden nicht gleichzeitig direkt geschaltet. **Global Dimming** nutzt den Proportionalbefehl auf V5 (`Prop`-Index 4).
+| **Patterns** (V5–V8) | Je bis zu acht Schritte mit Ein-/Auszeit. Vorwärts, rückwärts oder Pendeln, einmalig oder fortlaufend. **Next Address** kann dasselbe Muster auf einem anderen Modul starten; **Stop Group** ermöglicht den gemeinsamen Stopp verketteter Muster.
+| **Morse** | Vier Textzeilen à 15 Zeichen mit einstellbaren Zeiten. Zeile und Zeichenposition auswählen: Wert `0` kürzt ab dieser Position, `1` ist Leerzeichen, danach folgen `A`–`Z`, `0`–`9` und `.,:;?!-=+`. Wenn der Sender Felder zwischenspeichert, den Ordner nach einem Indexwechsel erneut öffnen.
+| **Output Test**, **Pattern Test** | Manuelle Prüfung bei gültigem Link; **Operate** gibt die Ausgänge wieder für CRSF frei.
+| **Status Telemetry**, **Publish State**, **Master Address** | Status des Eingangs ans Handgerät melden oder den logischen Ausgangszustand per CRSF-Broadcast veröffentlichen. Ein anderes Modul kann ausgewählte Ausgänge mit **Follow Master** spiegeln.
+| **Failsafe** | **Hold** hält den letzten Ausgangszustand; **All Off** schaltet ab; **Bits** verwendet die eingestellte Maske, Bit 0 = Ausgang 1, Bit 7 = Ausgang 8. Die Ausgänge starten inaktiv und benötigen zunächst einen gültigen RC-Link.
+| **Reset Multiswitch** | Setzt nur die Multiswitch-Einstellungen nach Bestätigung zurück. Bindung und Pinzuordnung bleiben erhalten. Änderungen werden etwa eine Sekunde nach der letzten Eingabe gespeichert.
+|===
+
+Der Decoder akzeptiert `Set`, `Set4`, `Set4M` und `Prop`. Bei einem
+Standalone-Sender können die CRSF-Ziele `0xC0–0xCF` verwendet werden; die
+Schalt-/virtuelle Adresse steht im Nutzinhalt und wählt das Modul. Über ELRS
+kann man den Empfänger über `0xEC` oder einen ESP-NOW-Slave über seinen
+Slot-Alias adressieren. Die Status-Telemetrie sendet bei gültigem Link den
+Eingang etwa zweimal pro Sekunde als CRSF-Passthrough (`0x7F`, App-ID `6100`).
+Für Musterverkettung und Zustandsspiegelung über mehrere ESP-NOW-Slaves
+braucht auch der Master `WMMULTISWITCH`.
+
+**Abgrenzung:** Ohne `WMMULTISWITCH` wertet `WMEXTENSION` die klassischen
+Schaltadressen `240–247` und die klassischen LED-/RGB-Adressen `248–255`
+aus. `On/Off` kann dann von den klassischen CRSF-Schaltbits gesteuert werden;
+ohne Schaltbits greift der RC-Kanal. Mit `WMMULTISWITCH` ist dieser Decoder
+aus. `On/Off` bleibt ein RC-Kanalausgang und für CRSF-Schaltbefehle wird
+**MultiSwitch** gewählt. Die separaten WM-Zusatzkanalbefehle (CRSF-CC)
+bleiben in beiden Builds verfügbar.
+
+[[standalone-multiswitch]]
+=== Eigenständiger Multiswitch auf dem ESP32-C3 Super Mini
+
+https://github.com/wimalopaan/wmucpp/tree/master/boards/esp32/multiswitch[`wmucpp/boards/esp32/multiswitch`]
+ist die separate Multiswitch-Firmware. Sie kann auf einem ESP32-C3 Super Mini
+eingesetzt werden, wenn die in der Board-Konfiguration vorgesehenen GPIOs auf
+der konkreten Platine verfügbar sind. Sie wird mit *ESP-IDF* (`idf.py`) gebaut,
+nicht mit PlatformIO oder dem ExpressLRS Configurator.
+
+Für CRSF per UART sind in dieser Firmware *GPIO20 (RX)* und *GPIO21 (TX)*
+fest vorgegeben. TX und RX mit dem Empfänger kreuzen; gemeinsame Masse und
+3,3-V-Pegel verwenden. Die übrige Pinbelegung und die Hinweise zu
+Strapping-Pins stehen in der verlinkten Board-Doku.
+
+Mit einem Stand der Standalone-Firmware, der ESP-NOW unterstützt, kann das
+Board alternativ als Slave am ELRS-ESP-NOW-Master laufen. Dazu beim ESP-IDF-Build
+über `MULTISWITCH_BIND_PHRASE` dieselbe Bindphrase wie beim Master setzen.
+Auch diese Firmware kann nach dem Start per *BOOT* (GPIO9) zwischen UART
+und ESP-NOW wechseln. Für neue Installationen lässt sich stattdessen der
+oben beschriebene gemeinsame ELRS-Build verwenden.
+
+== Weitere WM-Funktionen
+
+=== 32 Kanäle, SUMD V3, SBUS und PWM
+
+- `WMCRSF_CHAN_EXT` ergänzt beim Sender **32ch Rate/4**. Die Kanalgruppen
+  laufen nacheinander; ein Kanal wird in diesem Modus nur in jedem vierten
+  Funkpaket aktualisiert. Sender und Empfänger müssen die WM-Erweiterung
+  unterstützen. Dieser Modus erweitert nicht die 16 RC-Kanäle von ESP-NOW.
+- `WMFILTER32` glättet am Empfänger. `WMFILTER32W` gewichtet den neuen Wert
+  in Tausendsteln: `500` mischt alten und neuen Wert je zur Hälfte. Kleinere
+  Werte glätten stärker, reagieren aber langsamer.
+- Der serielle CRSF-Ausgang sendet standardmäßig nur `0x16` (CH1–16).
+  `WMCRSF_NO_HIGH_CHANNELS` entfernen, um zusätzlich `0x26` (CH17–32)
+  auszugeben. Mit `WMCRSF_CH_OUT_CONCAT` folgen beide Frames direkt
+  aufeinander, ohne die Option wechseln sich die Kanalblöcke ab. Das
+  angeschlossene Gerät muss `0x26` verstehen.
+- **SUMD** in einem WM-RX-Build verwendet SUMD V3. `WMSUMDV3_SWAP` legt
+  CH17–32 in den ersten 16-Kanal-Block, etwa für Geräte, die nur diesen
+  Block auswerten. Bei SBUS auf ESP32 verwendet im erweiterten Build
+  der Hauptport CH1–16 und **Serial2** (UART1) CH17–32.
+- Für PWM stehen die zusätzlichen Eingangsnummern zur Verfügung. Es muss
+  ein Link- oder Zusatzkanalmodus gewählt sein, der den gewünschten Kanal
+  tatsächlich liefert. **Disabled** lässt einen PWM-Pin ungetrieben.
+
+=== ESCape32 und zusätzliche UARTs
+
+Auf einem ESP32-RX mit `WMESCAPE32` kann das Protokoll **ESCape32** für einen
+geeigneten Zusatzport gewählt werden. **Serial2** ist UART1; **Serial3** ist
+UART2 auf Targets mit `HAS_SERIAL3` und steht z. B. auf dem ESP32-C3 nicht zur
+Verfügung. Feste Zielpins haben Vorrang (`serial1_rx`/`serial1_tx` bzw.
+`serial2_rx`/`serial2_tx`), sonst werden geeignete Ausgänge unter **Output
+Mapping** als Serial2/3 RX oder TX zugewiesen. Die Zuordnung muss zum
+Protokoll und zur Verdrahtung passen.
+
+Die **ESCape32**-Seite im Empfänger-Webinterface zeigt Firmware, Bootloader,
+Target und Telemetriestatus an. Für ein Update zuerst in den WiFi-Update-Modus
+wechseln (der ELRS-Funklink muss gestoppt sein), dann die zum ESC passende
+`.bin` hochladen. Das experimentelle `WMESCAPE32_USE_SIMULTANEOUSLY` ist für
+zwei gleichartige ESCs auf zwei verfügbaren Zusatzports gedacht.
+
+Bei der Migration älterer WM-Builds ersetzt das ExpressLRS-eigene **Serial3**
+das frühere `WMSERIAL2`. Alte, mehrdeutige PWM-Zuordnungen können bei der
+Migration auf **Disabled** gesetzt werden; Modus und Eingang danach prüfen.
+Ein alter ESCape32-Protokollwert auf dem dritten Port kann mit dem
+Upstream-Wert für Scorpion kollidieren und wird bei der Migration deaktiviert.
+Das gewünschte Protokoll danach erneut auswählen.
+
+=== Kabelgebundener Repeater
+
+`WMRELAY` aktiviert auf der Senderseite die Adressumsetzung auf
+`0xEB` (Repeater-RX) und `0xED` (Repeater-TX) sowie einen eigenen
+Linkstatistik-Frame (`0x15`). Ein passend konfigurierter vorgeschalteter
+Empfänger wird per CRSF mit dem Repeater-TX verbunden (TX auf RX, RX auf TX,
+gemeinsame Masse, passende Baudrate). Das ist keine ESP-NOW-Option und kein
+zusätzliches auswählbares RX-Seriellprotokoll. Nicht mit `WMRXTX_ANALOG`
+kombinieren.
+
+=== RX-Hardware als Sender mit lokalen Eingängen
+
+`WMRXTX_ANALOG` gilt nur für TX-Firmware. Auf geeigneter RX-as-TX-Hardware
+liest sie bis zu 16 über `adc_inputs` zugeordnete lokale Eingänge; die Pins in
+der Liste bestimmen die Kanalreihenfolge. Analoge Signale brauchen geeignete
+ADC-Pins; andere Eingänge werden digital mit Pull-up gelesen. Optional
+lassen sich die Versorgungsspannung über `vbat` erfassen und eine
+PWM-Spannungsanzeige über `gauge_pwm` betreiben. Im Lua-Ordner **Analog Inputs /
+Gauge** stellt man Totzone, Filter und Anzeige ein und startet **Start
+calibration**. Während der Kalibrierung die Eingänge über ihren vollen
+Arbeitsbereich bewegen, damit die Endwerte gespeichert werden können.
