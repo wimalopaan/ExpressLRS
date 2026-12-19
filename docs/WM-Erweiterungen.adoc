@@ -162,8 +162,16 @@ Im HF-freien Betrieb blendet das Empfängermenü HF-Einträge wie Antenne,
 Telemetrie-Sendeleistung, Bind-Modus und Model ID aus. Im OTA-Modus bleiben
 sie verfügbar.
 
+**Funkeinstellungen:** ESP-NOW nutzt standardmäßig WLAN-Kanal 1 und
+fordert eine Sendeleistungsgrenze von 10 dBm an. Mit
+`-DWMESPNOW_CHANNEL=<1–13>` lässt sich ein anderer örtlich zulässiger
+Kanal wählen; Master und alle Slaves müssen denselben Kanal nutzen.
+`-DWMESPNOW_TX_DBM=<2–20>` setzt die Grenze pro Gerät. Der ESP32-Treiber
+kann den Wert abrunden (z. B. von 10 auf 8,5 dBm); die tatsächliche
+Abstrahlleistung ist damit nicht garantiert.
+
 **Möglichkeiten und Grenzen:** Der Master überträgt bis zu 16 RC-Kanäle
-mit nominell 100 Hz auf Wi-Fi-Kanal 1. Wiederholungen können den Zyklus
+mit nominell 100 Hz. Wiederholungen können den Zyklus
 verlängern. Fehlende RC-Kanäle gelten nicht als gültige Maximalwerte; ohne
 frische RC-Daten (100 ms) geht der Slave in Failsafe. Erweiterte CRSF-Frames
 können in beide Richtungen laufen. Für gewöhnliche Telemetrie vom Master zu

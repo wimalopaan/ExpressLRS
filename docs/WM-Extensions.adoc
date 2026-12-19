@@ -155,8 +155,15 @@ automatically. Without external RF, the receiver menu hides RF-specific
 settings such as antenna, telemetry power, binding mode, and Model ID.
 They remain available in OTA mode.
 
+**Radio settings:** ESP-NOW defaults to Wi-Fi channel 1 and a requested
+transmit power limit of 10 dBm. Set `-DWMESPNOW_CHANNEL=<1–13>` to use a
+different locally permitted channel; the master and all slaves must use
+the same channel. Set `-DWMESPNOW_TX_DBM=<2–20>` to change the limit per
+device. The ESP32 driver can round this value down (for example, 10 dBm to
+8.5 dBm); it is not a guarantee of radiated power.
+
 **Capabilities and limits:** The master sends up to 16 RC channels at a
-nominal 100 Hz on Wi-Fi channel 1. Retries can extend the cycle. Missing RC
+nominal 100 Hz. Retries can extend the cycle. Missing RC
 channels are not treated as valid maximum values. The slave enters failsafe
 after 100 ms without fresh RC data. Extended CRSF frames travel in both
 directions. Ordinary telemetry from the master to the slaves requires
