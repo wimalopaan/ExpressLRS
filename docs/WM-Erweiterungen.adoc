@@ -162,13 +162,27 @@ Im HF-freien Betrieb blendet das Empfängermenü HF-Einträge wie Antenne,
 Telemetrie-Sendeleistung, Bind-Modus und Model ID aus. Im OTA-Modus bleiben
 sie verfügbar.
 
-**Funkeinstellungen:** ESP-NOW nutzt standardmäßig WLAN-Kanal 1 und
-fordert eine Sendeleistungsgrenze von 10 dBm an. Mit
-`-DWMESPNOW_CHANNEL=<1–13>` lässt sich ein anderer örtlich zulässiger
-Kanal wählen; Master und alle Slaves müssen denselben Kanal nutzen.
-`-DWMESPNOW_TX_DBM=<2–20>` setzt die Grenze pro Gerät. Der ESP32-Treiber
-kann den Wert abrunden (z. B. von 10 auf 8,5 dBm); die tatsächliche
-Abstrahlleistung ist damit nicht garantiert.
+**Funkeinstellungen:** Im CRSF-Konfigurationsmenü des Empfängers lassen
+sich unter *ESP-NOW* der Gerätename und die Sendeleistungsgrenze ändern.
+Wenn *Multiswitch* vorhanden ist, steht *ESP-NOW* direkt davor.
+Das Textfeld *Device Name* öffnen und mit *Save* speichern. Dazu ist das
+aktualisierte ExpressLRS-Lua-Skript (`elrs.lua`) nötig. Das Feld akzeptiert
+bis zu 16 ASCII-Zeichen, bei Slave-Builds bis zu 10, da das Suffix weiterhin
+automatisch angehängt wird. Ein leerer Name stellt den Build-Namen wieder her.
+Nur der Master kann auch *Wi-Fi Channel* ändern. Ein aktiver
+Slave zeigt den Kanal des Masters an, oder *Searching*, solange er keinen
+Master mit passender Bind-UID gefunden hat. Slaves suchen beim Start und
+nach einem Linkverlust; erst mit frischen RC-Daten endet der Failsafe.
+
+Änderungen werden pro Empfänger gespeichert und greifen nach dem Neustart.
+Nur auf der Werkbank umkonfigurieren: Ein Neustart des Masters unterbricht
+alle Slave-Verbindungen. *Use Build Defaults* stellt den eingebauten
+Gerätenamen (ggf. `ELRS_DEVICE_NAME`) und die Funkvorgaben wieder her.
+Voreingestellt sind Kanal 1 und 10 dBm; beim Build lassen sich diese
+mit `-DWMESPNOW_CHANNEL=<1–13>` und `-DWMESPNOW_TX_DBM=<2–20>`
+überschreiben. Der Kanal muss zur Ländereinstellung des WLAN-Treibers und
+den örtlichen Vorschriften passen. Der ESP32-Treiber kann die angeforderte
+Leistungsgrenze abrunden (z. B. von 10 auf 8,5 dBm).
 
 **Möglichkeiten und Grenzen:** Der Master überträgt bis zu 16 RC-Kanäle
 mit nominell 100 Hz. Wiederholungen können den Zyklus

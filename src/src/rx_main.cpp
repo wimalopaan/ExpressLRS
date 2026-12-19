@@ -1610,6 +1610,10 @@ static void setupConfigAndPocCheck()
     eeprom.Begin();
     config.SetStorageProvider(&eeprom); // Pass pointer to the Config class for access to storage
     config.Load();
+#if defined(WMEXTENSION) && defined(WMESPNOW)
+    if (config.GetEspNowSettings().name[0])
+        options_SetEspNowDeviceName(config.GetEspNowSettings().name);
+#endif
 #if defined(HAS_WM_MULTISWITCH) && defined(WMESPNOW) && defined(WMESPNOW_SLAVE)
     config.SelectMultiswitchTransport();
     if (isMultiswitchUartMode())
@@ -2047,6 +2051,10 @@ static void updateSwitchMode()
 
 static void CheckConfigChangePending()
 {
+#if defined(WMEXTENSION) && defined(WMESPNOW)
+    if (!InBindingMode && connectionState < NO_CONFIG_SAVE_STATES)
+        config.CommitEspNow();
+#endif
 #if defined(WMEXTENSION) && defined(WMMULTISWITCH) && defined(PLATFORM_ESP32)
     if (!InBindingMode && connectionState < NO_CONFIG_SAVE_STATES)
         config.CommitMultiswitch();

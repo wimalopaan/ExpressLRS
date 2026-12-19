@@ -135,6 +135,10 @@ void RXEndpoint::handleMessage(const crsf_header_t *message)
              message->type == CRSF_FRAMETYPE_PARAMETER_READ ||
              message->type == CRSF_FRAMETYPE_PARAMETER_WRITE)
     {
+#if defined(WMEXTENSION) && defined(WMESPNOW)
+        if (message->type != CRSF_FRAMETYPE_DEVICE_PING)
+            refreshEspNowChannel();
+#endif
         if (message->type == CRSF_FRAMETYPE_DEVICE_PING)
             parameterUpdateReq(extMessage->orig_addr, message->type, 0, nullptr, 0);
         else if (message->frame_size >= CRSF_EXT_FRAME_SIZE(1))

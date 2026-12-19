@@ -19,19 +19,8 @@ extern "C"
 
 #include "logging.h"
 
-#ifndef WMESPNOW_CHANNEL
-#define WMESPNOW_CHANNEL 1
-#endif
-#ifndef WMESPNOW_TX_DBM
-#define WMESPNOW_TX_DBM 10
-#endif
-
 namespace
 {
-static_assert(WMESPNOW_CHANNEL >= 1 && WMESPNOW_CHANNEL <= 13, "WMESPNOW_CHANNEL must be 1 to 13");
-constexpr uint8_t WifiChannel{WMESPNOW_CHANNEL};
-constexpr int WifiTxPowerDbm{WMESPNOW_TX_DBM};
-static_assert(WifiTxPowerDbm >= 2 && WifiTxPowerDbm <= 20, "WMESPNOW_TX_DBM must be 2 to 20");
 EspNowRadio::ReceiveCallback receiveCallback = nullptr;
 EspNowRadio::SentCallback sentCallback = nullptr;
 
@@ -68,7 +57,29 @@ uint32_t EspNowRadio::newSession()
 #endif
 }
 
-bool EspNowRadio::start(EspNowProtocol::Mac &mac, const ReceiveCallback receive, const SentCallback sent)
+bool EspNowRadio::setChannel(const uint8_t channel)
+{
+    if (channel < wifiFirstChannel || channel > wifiLastChannel)
+    {
+        ERRLN("ESP-NOW channel %u outside Wi-Fi country range %u-%u", channel, wifiFirstChannel, wifiLastChannel);
+        return false;
+    }
+#if defined(PLATFORM_ESP32)
+    const bool set = esp_wifi_set_channel(channel, WIFI_SECOND_CHAN_NONE) == ESP_OK;
+#else
+    const bool set = wifi_set_channel(channel);
+#endif
+    if (!set)
+    {
+        ERRLN("ESP-NOW Wi-Fi channel %u setup failed", channel);
+        return false;
+    }
+    wifiChannel = channel;
+    return true;
+}
+
+bool EspNowRadio::start(EspNowProtocol::Mac &mac, const ReceiveCallback receive, const SentCallback sent,
+                        uint8_t channel, const uint8_t txPowerDbm)
 {
     if (receive == nullptr || sent == nullptr)
     {
@@ -88,28 +99,48 @@ bool EspNowRadio::start(EspNowProtocol::Mac &mac, const ReceiveCallback receive,
     }
     WiFi.disconnect();
     WiFi.macAddress(mac.data());
-    bool ready = false;
+    wifi_country_t country{};
 #if defined(PLATFORM_ESP32)
-    if (esp_wifi_set_channel(WifiChannel, WIFI_SECOND_CHAN_NONE) != ESP_OK ||
-        esp_wifi_set_ps(WIFI_PS_NONE) != ESP_OK)
+    const bool haveCountry = esp_wifi_get_country(&country) == ESP_OK;
+#else
+    const bool haveCountry = wifi_get_country(&country);
+#endif
+    if (!haveCountry || country.schan == 0 || country.schan > 13 || country.nchan == 0)
     {
-        ERRLN("ESP-NOW Wi-Fi channel/power-save setup failed");
+        ERRLN("ESP-NOW Wi-Fi country channel range unavailable");
         return false;
     }
-    const auto powerResult = esp_wifi_set_max_tx_power(WifiTxPowerDbm * 4);
+    wifiFirstChannel = country.schan;
+    const unsigned last = country.schan + country.nchan - 1;
+    wifiLastChannel = last > 13 ? 13 : last;
+#if defined(WMESPNOW_SLAVE)
+    if (channel < wifiFirstChannel || channel > wifiLastChannel)
+        channel = wifiFirstChannel;
+#endif
+    if (!setChannel(channel))
+        return false;
+
+    bool ready = false;
+#if defined(PLATFORM_ESP32)
+    if (esp_wifi_set_ps(WIFI_PS_NONE) != ESP_OK)
+    {
+        ERRLN("ESP-NOW Wi-Fi power-save setup failed");
+        return false;
+    }
+    const auto powerResult = esp_wifi_set_max_tx_power(txPowerDbm * 4);
     if (powerResult != ESP_OK)
     {
-        ERRLN("ESP-NOW Wi-Fi TX power setup failed (%d dBm): %d", WifiTxPowerDbm, powerResult);
+        ERRLN("ESP-NOW Wi-Fi TX power setup failed (%u dBm): %d", txPowerDbm, powerResult);
         return false;
     }
     const auto initResult = esp_now_init();
 #else
-    if (!wifi_set_channel(WifiChannel) || !wifi_set_sleep_type(NONE_SLEEP_T))
+    if (!wifi_set_sleep_type(NONE_SLEEP_T))
     {
-        ERRLN("ESP-NOW Wi-Fi channel/power-save setup failed");
+        ERRLN("ESP-NOW Wi-Fi power-save setup failed");
         return false;
     }
-    WiFi.setOutputPower(WifiTxPowerDbm);
+    WiFi.setOutputPower(txPowerDbm);
     const auto initResult = esp_now_init();
 #endif
     if (initResult != 0)
@@ -119,20 +150,14 @@ bool EspNowRadio::start(EspNowProtocol::Mac &mac, const ReceiveCallback receive,
     }
 #if defined(PLATFORM_ESP32)
     ready = esp_wifi_config_espnow_rate(WIFI_IF_STA, WIFI_PHY_RATE_6M) == ESP_OK;
-    esp_now_peer_info_t peer{};
-    std::memcpy(peer.peer_addr, EspNowProtocol::Broadcast.data(), EspNowProtocol::Broadcast.size());
-    peer.channel = WifiChannel;
-    peer.ifidx = WIFI_IF_STA;
-    ready = ready && esp_now_add_peer(&peer) == ESP_OK;
 #else
     ready = esp_now_set_self_role(ESP_NOW_ROLE_COMBO) == 0 &&
             wifi_set_user_fixed_rate(FIXED_RATE_MASK_STA, PHY_RATE_6) == 0;
-    auto peerAddress = EspNowProtocol::Broadcast;
-    ready = ready && esp_now_add_peer(peerAddress.data(), ESP_NOW_ROLE_COMBO, WifiChannel, nullptr, 0) == 0;
 #endif
     receiveCallback = receive;
     sentCallback = sent;
-    ready = ready && esp_now_register_recv_cb(onDataReceived) == 0 && esp_now_register_send_cb(onDataSent) == 0;
+    ready = ready && ensurePeer(EspNowProtocol::Broadcast) &&
+            esp_now_register_recv_cb(onDataReceived) == 0 && esp_now_register_send_cb(onDataSent) == 0;
     if (!ready)
     {
         ERRLN("ESP-NOW rate/peer/callback setup failed");
@@ -166,28 +191,32 @@ bool EspNowRadio::ensurePeer(const EspNowProtocol::Mac &peer)
 #if defined(PLATFORM_ESP32)
     esp_now_peer_info_t info{};
     std::memcpy(info.peer_addr, address.data(), address.size());
-    info.channel = WifiChannel;
+    info.channel = wifiChannel;
     info.ifidx = WIFI_IF_STA;
     const auto result = esp_now_add_peer(&info);
 #else
-    const auto result = esp_now_add_peer(address.data(), ESP_NOW_ROLE_COMBO, WifiChannel, nullptr, 0);
+    const auto result = esp_now_add_peer(address.data(), ESP_NOW_ROLE_COMBO, wifiChannel, nullptr, 0);
 #endif
     if (result != 0)
         ERRLN("ESP-NOW add peer failed: %d", result);
     return result == 0;
 }
 
-void EspNowRadio::removePeer(const EspNowProtocol::Mac &peer)
+bool EspNowRadio::removePeer(const EspNowProtocol::Mac &peer)
 {
     if (peer == EspNowProtocol::EmptyMac)
-        return;
+        return true;
     auto address = peer;
     if (esp_now_is_peer_exist(address.data()) > 0)
     {
         const auto result = esp_now_del_peer(address.data());
         if (result != 0)
+        {
             ERRLN("ESP-NOW remove peer failed: %d", result);
+            return false;
+        }
     }
+    return true;
 }
 
 bool EspNowRadio::send(EspNowProtocol::Packet &packet)

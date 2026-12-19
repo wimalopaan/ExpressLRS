@@ -5,6 +5,7 @@
 #include <atomic>
 
 #if defined(WMESPNOW_SLAVE)
+#include "../lib/EspNowLink/EspNowChannelScan.h"
 #include "../lib/EspNowLink/EspNowSlaveLink.h"
 #else
 #include "../lib/EspNowLink/EspNowMasterLink.h"
@@ -25,6 +26,11 @@ public:
     void onDeviceEvent();
     void onReceive(const uint8_t *const mac, const uint8_t *const data, const size_t size);
     void onSent(const bool success);
+    void configure(uint8_t channel, uint8_t power);
+    uint16_t channelRange() const { return allowedChannels.load(); }
+#if defined(WMESPNOW_SLAVE)
+    uint8_t activeChannel() const { return lockedChannel.load(); }
+#endif
     // Role specific: false if this role must not start the ESP-NOW link.
     static bool enabled();
     // Role specific: selects the RX radio mode at boot; false if the hardware configuration is invalid.
@@ -43,6 +49,10 @@ private:
     };
 #if defined(WMESPNOW_SLAVE)
     EspNowSlaveLink link;
+    EspNowChannelScan channelScan;
+    std::atomic<uint8_t> lockedChannel{0};
+    uint32_t channelStarted = 0;
+    void scanForMaster(uint32_t now);
 #else
     EspNowMasterLink link;
 #endif
@@ -52,6 +62,9 @@ private:
     EspNowProtocol::Mac mac{};
     std::array<EspNowProtocol::Mac, EspNowProtocol::MaxSlaves> knownPeers{};
     std::atomic<State> state{State::Stopped};
+    std::atomic<uint16_t> allowedChannels{0};
+    uint8_t bootChannel = 0;
+    uint8_t bootPower = 0;
     uint32_t lastStartAttempt = 0;
     uint32_t lastErrorReport = 0;
     uint32_t reportedErrors = 0;
@@ -63,6 +76,7 @@ private:
     void processQueuedEvents();
     void waitForBinding();
     void recoverRadio();
+    void restartRadio();
     bool uidChanged() const;
     void applyUidChange();
     void tick();

@@ -258,6 +258,30 @@ static bool options_LoadProductAndDeviceName(EspFlashStream &strmFlash)
     }
 }
 
+#if defined(TARGET_RX) && defined(WMEXTENSION) && defined(WMESPNOW)
+void options_SetEspNowDeviceName(const char *base)
+{
+#if defined(WMESPNOW_SLAVE)
+    constexpr char suffix[] = " Slave";
+    constexpr size_t maxBaseLen = ELRSOPTS_DEVICENAME_SIZE - (sizeof(suffix) - 1);
+    size_t len = strlen(base);
+    if (len > maxBaseLen)
+    {
+        len = maxBaseLen;
+        while (len > 0 && (static_cast<unsigned char>(base[len]) & 0xC0) == 0x80)
+        {
+            --len;
+        }
+    }
+    memmove(device_name, base, len);
+    memcpy(device_name + len, suffix, sizeof(suffix));
+#else
+    if (device_name != base)
+        strcpy(device_name, base);
+#endif
+}
+#endif
+
 bool options_init()
 {
     debugCreateInitLogger();
@@ -281,18 +305,7 @@ bool options_init()
     // Product / Device Name
     options_LoadProductAndDeviceName(strmFlash);
 #if defined(TARGET_RX) && defined(WMEXTENSION) && defined(WMESPNOW) && defined(WMESPNOW_SLAVE)
-    constexpr char suffix[] = " Slave";
-    constexpr size_t maxBaseLen = ELRSOPTS_DEVICENAME_SIZE - (sizeof(suffix) - 1);
-    size_t len = strlen(device_name);
-    if (len > maxBaseLen)
-    {
-        len = maxBaseLen;
-        while (len > 0 && (static_cast<unsigned char>(device_name[len]) & 0xC0) == 0x80)
-        {
-            --len;
-        }
-    }
-    memcpy(device_name + len, suffix, sizeof(suffix));
+    options_SetEspNowDeviceName(device_name);
 #endif
     // options.json
     options_LoadFromFlashOrFile(strmFlash);

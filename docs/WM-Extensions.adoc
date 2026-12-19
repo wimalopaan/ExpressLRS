@@ -155,12 +155,26 @@ automatically. Without external RF, the receiver menu hides RF-specific
 settings such as antenna, telemetry power, binding mode, and Model ID.
 They remain available in OTA mode.
 
-**Radio settings:** ESP-NOW defaults to Wi-Fi channel 1 and a requested
-transmit power limit of 10 dBm. Set `-DWMESPNOW_CHANNEL=<1–13>` to use a
-different locally permitted channel; the master and all slaves must use
-the same channel. Set `-DWMESPNOW_TX_DBM=<2–20>` to change the limit per
-device. The ESP32 driver can round this value down (for example, 10 dBm to
-8.5 dBm); it is not a guarantee of radiated power.
+**Radio settings:** In the receiver's CRSF configuration menu, open
+*ESP-NOW* to change the device name or requested transmit power limit.
+If *Multiswitch* is available, *ESP-NOW* appears directly before it.
+Open the *Device Name* text field and select *Save* when done. This requires
+the updated ExpressLRS Lua script (`elrs.lua`). The field accepts up to 16
+ASCII characters, or 10 for slave builds, which still add the suffix
+automatically. An empty name restores the build default. The master
+can also change *Wi-Fi Channel*. An active slave shows the master's
+channel read-only, or *Searching* until it finds a master with the
+matching binding UID. Slaves search at startup and after a link loss;
+no RC output resumes until the link delivers fresh RC data.
+
+Changes are saved per receiver and apply after reboot. Only reconfigure
+on the bench: rebooting the master interrupts all slave links. *Use Build
+Defaults* restores the built-in name (including `ELRS_DEVICE_NAME` if set)
+and radio defaults. The defaults are channel 1 and 10 dBm, overridable at
+build time with `-DWMESPNOW_CHANNEL=<1–13>` and
+`-DWMESPNOW_TX_DBM=<2–20>`. The channel must be permitted by the Wi-Fi
+driver's country settings and local regulations. The ESP32 driver may round
+down the requested limit (for example, 10 dBm to 8.5 dBm).
 
 **Capabilities and limits:** The master sends up to 16 RC channels at a
 nominal 100 Hz. Retries can extend the cycle. Missing RC
