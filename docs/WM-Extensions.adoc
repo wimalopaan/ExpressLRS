@@ -176,6 +176,11 @@ build time with `-DWMESPNOW_CHANNEL=<1–13>` and
 driver's country settings and local regulations. The ESP32 driver may round
 down the requested limit (for example, 10 dBm to 8.5 dBm).
 
+*ESP-NOW → Enable WiFi* starts Wi-Fi update mode on the selected receiver
+after confirmation. This disconnects its control link; on the master it
+also disconnects all slaves. The command is blocked while armed.
+Restarting the receiver returns it to its previous operating mode.
+
 **Capabilities and limits:** The master sends up to 16 RC channels at a
 nominal 100 Hz. Retries can extend the cycle. Missing RC
 channels are not treated as valid maximum values. The slave enters failsafe

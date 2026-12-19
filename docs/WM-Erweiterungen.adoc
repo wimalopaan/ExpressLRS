@@ -184,6 +184,12 @@ mit `-DWMESPNOW_CHANNEL=<1–13>` und `-DWMESPNOW_TX_DBM=<2–20>`
 den örtlichen Vorschriften passen. Der ESP32-Treiber kann die angeforderte
 Leistungsgrenze abrunden (z. B. von 10 auf 8,5 dBm).
 
+*ESP-NOW → Enable WiFi* startet nach Bestätigung den WLAN-Update-Modus
+des ausgewählten Empfängers. Das trennt seine Steuerverbindung; beim
+Master verlieren auch alle Slaves die Verbindung. Bei scharfgeschaltetem
+Modell ist der Wechsel gesperrt. Nach einem Neustart läuft der Empfänger
+wieder im bisherigen Betriebsmodus.
+
 **Möglichkeiten und Grenzen:** Der Master überträgt bis zu 16 RC-Kanäle
 mit nominell 100 Hz. Wiederholungen können den Zyklus
 verlängern. Fehlende RC-Kanäle gelten nicht als gültige Maximalwerte; ohne
