@@ -100,6 +100,14 @@ struct stringParameter
     const char *value;
 } PACKED;
 
+struct editableStringParameter
+{
+    propertiesCommon common;
+    const char *value;
+    uint8_t maxLength;
+    bool (*write)(const char *);
+} PACKED;
+
 struct folderParameter
 {
     propertiesCommon common;

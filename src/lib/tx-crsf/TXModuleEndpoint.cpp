@@ -80,9 +80,12 @@ void TXModuleEndpoint::handleMessage(const crsf_header_t *message)
 #endif
         ModelUpdateReq();
     }
-    else if (packetType == CRSF_FRAMETYPE_DEVICE_PING
-        || packetType == CRSF_FRAMETYPE_PARAMETER_READ
-        || packetType == CRSF_FRAMETYPE_PARAMETER_WRITE)
+    else if (packetType == CRSF_FRAMETYPE_DEVICE_PING)
+    {
+        parameterUpdateReq(extMessage->orig_addr, packetType, 0, nullptr, 0);
+    }
+    else if (extMessage->frame_size >= CRSF_EXT_FRAME_SIZE(1) &&
+             (packetType == CRSF_FRAMETYPE_PARAMETER_READ || packetType == CRSF_FRAMETYPE_PARAMETER_WRITE))
     {
         if (packetType == CRSF_FRAMETYPE_PARAMETER_WRITE)
         {
@@ -97,7 +100,8 @@ void TXModuleEndpoint::handleMessage(const crsf_header_t *message)
                 supressCriticalErrors();
             }
         }
-        parameterUpdateReq(extMessage->orig_addr, packetType, extMessage->payload[0], extMessage->payload + 1);
+        parameterUpdateReq(extMessage->orig_addr, packetType, extMessage->payload[0],
+            extMessage->payload + 1, extMessage->frame_size - CRSF_EXT_FRAME_SIZE(1));
     }
 }
 

@@ -135,12 +135,11 @@ void RXEndpoint::handleMessage(const crsf_header_t *message)
              message->type == CRSF_FRAMETYPE_PARAMETER_READ ||
              message->type == CRSF_FRAMETYPE_PARAMETER_WRITE)
     {
-        parameterUpdateReq(
-            extMessage->orig_addr,
-            extMessage->type,
-            extMessage->payload[0],  // parameter index
-            extMessage->payload + 1  // start of parameter payload
-        );
+        if (message->type == CRSF_FRAMETYPE_DEVICE_PING)
+            parameterUpdateReq(extMessage->orig_addr, message->type, 0, nullptr, 0);
+        else if (message->frame_size >= CRSF_EXT_FRAME_SIZE(1))
+            parameterUpdateReq(extMessage->orig_addr, message->type, extMessage->payload[0],
+                extMessage->payload + 1, message->frame_size - CRSF_EXT_FRAME_SIZE(1));
     }
 }
 #endif
