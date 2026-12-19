@@ -6,6 +6,10 @@
 #include "common.h"
 #include "OTA.h"
 
+#if defined(WMEXTENSION) && defined(WMESPNOW) && defined(TARGET_RX)
+#include "EspNowSettings.h"
+#endif
+
 #if defined(PLATFORM_ESP32)
 #include <nvs_flash.h>
 #include <nvs.h>
@@ -349,6 +353,13 @@ public:
 
     void Load();
     uint32_t Commit();
+#if defined(WMEXTENSION) && defined(WMESPNOW)
+    const EspNowSettings &GetEspNowSettings() const { return m_espNowSettings; }
+    void SetEspNowChannel(uint8_t channel);
+    void SetEspNowPower(uint8_t power);
+    bool SetEspNowName(const char *name);
+    void CommitEspNow();
+#endif
 #if defined(WMEXTENSION) && defined(WMMULTISWITCH) && defined(TARGET_RX) && defined(PLATFORM_ESP32)
     void CommitMultiswitch();
 #if defined(WMESPNOW) && defined(WMESPNOW_SLAVE)
@@ -394,7 +405,7 @@ public:
     void SetPower(uint8_t power);
     void SetAntennaMode(uint8_t antennaMode);
     void SetAntennaGroup(uint8_t antennaGroup);
-    void SetDefaults(bool commit);
+    void SetDefaults(bool commit, bool factoryReset = true);
     void SetStorageProvider(ELRS_EEPROM *eeprom);
     void SetPwmChannel(uint8_t ch, uint16_t failsafe, uint8_t inputCh, bool inverted, uint8_t mode, uint8_t stretched);
     void SetPwmChannelRaw(uint8_t ch, uint32_t raw);
@@ -433,6 +444,10 @@ private:
     void UpgradeEepromV9V10(uint8_t ver);
 
     rx_config_t m_config;
+#if defined(WMEXTENSION) && defined(WMESPNOW)
+    EspNowSettings m_espNowSettings;
+    bool m_espNowModified = false;
+#endif
     ELRS_EEPROM *m_eeprom;
     uint32_t    m_modified;
 };

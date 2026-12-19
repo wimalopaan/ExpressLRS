@@ -85,7 +85,11 @@ void EspNowConnector::deliver(EspNowProtocol::Frame &frame)
 
 void EspNowConnector::updateConnection(const uint32_t now)
 {
-    webserverPreventAutoStart = link.hasMaster(now);
+    const bool hasMaster = link.hasMaster(now);
+    const uint8_t channel = hasMaster ? radio.channel() : 0;
+    if (lockedChannel.load() != channel)
+        lockedChannel.store(channel);
+    webserverPreventAutoStart = hasMaster;
     const bool active = link.connected(now);
     linkStats.uplink_Link_quality = active ? 100 : 0;
     if (connectionState >= MODE_STATES)
@@ -100,6 +104,26 @@ void EspNowConnector::updateConnection(const uint32_t now)
     {
         isArmed = false;
         devicesTriggerEvent(EVENT_ARM_FLAG_CHANGED);
+    }
+}
+
+void EspNowConnector::scanForMaster(const uint32_t now)
+{
+    const uint8_t channel = channelScan.next(now, radio.firstChannel(), radio.lastChannel(),
+                                              link.hasMaster(now), link.sending());
+    if (!channel || channel == radio.channel())
+        return;
+    if (!radio.removePeer(EspNowProtocol::Broadcast) || !radio.removePeer(knownPeers[0]))
+    {
+        restartRadio();
+        return;
+    }
+    knownPeers[0] = {};
+    if (radio.setChannel(channel))
+    {
+        channelStarted = micros();
+        link.reset(uid, mac, EspNowRadio::newSession(), channelStarted);
+        reportedErrors = 0;
     }
 }
 

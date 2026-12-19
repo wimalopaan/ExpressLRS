@@ -14,7 +14,11 @@ namespace
 {
 bool initializeDevice()
 {
-    return EspNowConnector::initialize();
+    if (!EspNowConnector::initialize())
+        return false;
+    const auto &settings = config.GetEspNowSettings();
+    espNow.configure(settings.configuredChannel(), settings.configuredPower());
+    return true;
 }
 
 int startDevice()
@@ -86,6 +90,12 @@ void EspNowConnector::onSent(const bool success)
         events.pushSent(micros(), success);
 }
 
+void EspNowConnector::configure(const uint8_t channel, const uint8_t power)
+{
+    bootChannel = channel;
+    bootPower = power;
+}
+
 void EspNowConnector::start()
 {
     if (!enabled())
@@ -102,19 +112,29 @@ void EspNowConnector::start()
     if (!config.GetIsBound() || InBindingMode)
         return;
     std::memcpy(uid.data(), config.GetUID(), uid.size());
-    if (!radio.start(mac, onRadioReceived, onRadioSent))
+    const bool started = radio.start(mac, onRadioReceived, onRadioSent, bootChannel, bootPower);
+    allowedChannels = (uint16_t(radio.firstChannel()) << 8) | radio.lastChannel();
+    if (!started)
         return;
     events.clear();
     knownPeers = {};
     for (uint8_t i = 0; i < EspNowProtocol::MaxSlaves; ++i)
         removeDevice(static_cast<crsf_addr_e>(EspNowProtocol::slaveAddress(i)));
-    link.reset(uid, mac, EspNowRadio::newSession(), micros());
+    const uint32_t now = micros();
+    link.reset(uid, mac, EspNowRadio::newSession(), now);
+#if defined(WMESPNOW_SLAVE)
+    channelStarted = now;
+    channelScan.reset(now, radio.channel());
+#endif
     reportedErrors = 0;
     state = State::Ready;
 }
 
 void EspNowConnector::stop()
 {
+#if defined(WMESPNOW_SLAVE)
+    lockedChannel = 0;
+#endif
     if (running())
     {
         state = State::Stopping;
@@ -152,11 +172,7 @@ void EspNowConnector::poll()
         if (link.sendTimedOut(micros()))
         {
             ERRLN("ESP-NOW send completion timed out; restarting radio and discarding queued frames");
-            state = State::Recovering;
-            link.reset(uid, mac, EspNowRadio::newSession(), micros());
-            updateConnection(micros());
-            radio.stop();
-            recoverRadio();
+            restartRadio();
             return;
         }
         tick();
@@ -198,6 +214,12 @@ void EspNowConnector::processQueuedEvents()
             link.enqueue(event.data.data(), event.size);
             break;
         case EspNowEvents::Type::Received:
+#if defined(WMESPNOW_SLAVE)
+            // Drop callbacks queued before the latest retune.
+            if (uint32_t(micros() - channelStarted) < EspNowChannelScan::DwellUs &&
+                int32_t(event.time - channelStarted) < 0)
+                break;
+#endif
             link.receive(event.source, event.data.data(), event.size, event.time);
             break;
         case EspNowEvents::Type::Sent:
@@ -229,6 +251,16 @@ void EspNowConnector::recoverRadio()
         state = State::WaitingToStart;
 }
 
+void EspNowConnector::restartRadio()
+{
+    state = State::Recovering;
+    const uint32_t now = micros();
+    link.reset(uid, mac, EspNowRadio::newSession(), now);
+    updateConnection(now);
+    radio.stop();
+    recoverRadio();
+}
+
 bool EspNowConnector::uidChanged() const
 {
     return std::memcmp(uid.data(), config.GetUID(), uid.size()) != 0;
@@ -248,6 +280,11 @@ void EspNowConnector::tick()
     const uint32_t now = micros();
     link.expire(now);
     updateConnection(now);
+#if defined(WMESPNOW_SLAVE)
+    scanForMaster(now);
+    if (!running())
+        return;
+#endif
     updatePeers();
     prepareTick();
     EspNowProtocol::Packet packet;

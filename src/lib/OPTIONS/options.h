@@ -57,6 +57,9 @@ extern firmware_options_t firmwareOptions;
 extern bool options_init();
 
 #if !defined(UNIT_TEST)
+#if defined(TARGET_RX) && defined(WMEXTENSION) && defined(WMESPNOW)
+void options_SetEspNowDeviceName(const char *base);
+#endif
 extern char product_name[];
 extern uint32_t logo_image;
 extern String& getOptions();

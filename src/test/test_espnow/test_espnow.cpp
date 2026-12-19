@@ -1,3 +1,4 @@
+#include "EspNowChannelScan.h"
 #include "EspNowEvents.h"
 #include "EspNowMasterLink.h"
 #include "EspNowSlaveLink.h"
@@ -678,6 +679,37 @@ void test_master_restart_requires_fresh_registration()
     TEST_ASSERT_TRUE(slaves[1].connected(timeUs));
 }
 
+void test_slave_channel_scan_locks_only_on_matching_master_and_resumes_after_loss()
+{
+    EspNowChannelScan scan;
+    EspNowSlaveLink slave;
+    const uint32_t start = UINT32_MAX - 100;
+    scan.reset(start, 11);
+    slave.reset(Uid, SlaveMacs[0], 1, start);
+    TEST_ASSERT_EQUAL_UINT8(0, scan.next(start + EspNowChannelScan::DwellUs - 1, 1, 11, false, false));
+
+    uint32_t now = start + EspNowChannelScan::DwellUs;
+    TEST_ASSERT_EQUAL_UINT8(0, scan.next(now, 1, 11, false, true));
+    TEST_ASSERT_EQUAL_UINT8(1, scan.next(now, 1, 11, false, false));
+
+    EspNowProtocol::Packet discovery;
+    auto otherUid = Uid;
+    ++otherUid[0];
+    EspNowProtocol::writeHeader(discovery, EspNowProtocol::Kind::Discovery, otherUid, 3, 1, true);
+    TEST_ASSERT_FALSE(slave.receive(MasterMac, discovery.data.data(), discovery.size, ++now));
+    now += EspNowChannelScan::DwellUs;
+    TEST_ASSERT_EQUAL_UINT8(2, scan.next(now, 1, 11, slave.hasMaster(now), slave.sending()));
+
+    EspNowProtocol::writeHeader(discovery, EspNowProtocol::Kind::Discovery, Uid, 4, 1, true);
+    now += EspNowChannelScan::DwellUs;
+    TEST_ASSERT_TRUE(slave.receive(MasterMac, discovery.data.data(), discovery.size, now));
+    TEST_ASSERT_FALSE(slave.connected(now)); // Discovery alone does not release failsafe.
+    TEST_ASSERT_EQUAL_UINT8(0, scan.next(now, 1, 11, slave.hasMaster(now), slave.sending()));
+
+    now += EspNowProtocol::RcTimeoutUs;
+    TEST_ASSERT_EQUAL_UINT8(3, scan.next(now, 1, 11, slave.hasMaster(now), slave.sending()));
+}
+
 void test_latest_local_channels_are_delivered_to_every_peer_without_backlog()
 {
     join();
@@ -1243,6 +1275,7 @@ int main()
     RUN_TEST(test_discovery_alone_expires_registration_and_allows_rejoining);
     RUN_TEST(test_discovery_rejects_mac_tables_and_previous_protocol_version);
     RUN_TEST(test_master_restart_requires_fresh_registration);
+    RUN_TEST(test_slave_channel_scan_locks_only_on_matching_master_and_resumes_after_loss);
     RUN_TEST(test_latest_local_channels_are_delivered_to_every_peer_without_backlog);
     RUN_TEST(test_routed_rc_cannot_replace_local_channels_or_fill_message_queue);
     RUN_TEST(test_fifth_slave_cannot_displace_registered_peers);

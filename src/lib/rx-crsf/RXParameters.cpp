@@ -690,10 +690,14 @@ void RXEndpoint::registerParameters()
     registerParameter(&luaSetFailsafe, [&](propertiesCommon* item, uint8_t arg) {
         luaparamSetFailsafe(item, arg);
     });
+  }
+#if defined(WMEXTENSION) && defined(WMESPNOW)
+  registerEspNowParameters();
+#endif
 #ifdef HAS_WM_MULTISWITCH
+  if (OPT_HAS_SERVO_OUTPUT)
     registerMultiswitchParameters();
 #endif
-  }
 
   if (isRadioEnabled())
   {
