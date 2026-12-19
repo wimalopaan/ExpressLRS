@@ -3,6 +3,8 @@
 #include "RXEndpoint.h"
 #include "RxRadioMode.h"
 #include "config.h"
+#include "deferred.h"
+#include "devWIFI.h"
 #include "../../src/rx_espnow.h"
 
 #include <cstdio>
@@ -33,6 +35,9 @@ int8Parameter power{{"TX Power Limit", CRSF_UINT8},
                     {{EspNowSettings::DefaultTxDbm, EspNowSettings::MinTxDbm, EspNowSettings::MaxTxDbm}}, "dBm"};
 stringParameter pending{{"Changes", CRSF_INFO}, "Apply on reboot"};
 commandParameter useDefaults{{"Use Build Defaults", CRSF_COMMAND}, lcsIdle, ""};
+commandParameter enableWifi{{"Enable WiFi", CRSF_COMMAND}, lcsIdle, ""};
+constexpr char DisarmFirst[] = "Disarm before enabling WiFi";
+uint32_t wifiRequest = 0;
 }
 
 void RXEndpoint::registerEspNowParameters()
@@ -74,6 +79,48 @@ void RXEndpoint::registerEspNowParameters()
         }
         else
             sendCommandResponse(&useDefaults, lcsIdle, "");
+    }, folder.common.id);
+    registerParameter(&enableWifi, [this](propertiesCommon *, uint8_t step) {
+        switch (step)
+        {
+        case lcsClick:
+            ++wifiRequest;
+            if (isArmed)
+                sendCommandResponse(&enableWifi, lcsExecuting, DisarmFirst);
+            else
+                sendCommandResponse(&enableWifi, lcsAskConfirm, "Start WiFi? Control link will stop.");
+            break;
+        case lcsConfirmed:
+        {
+            if (enableWifi.step != lcsAskConfirm)
+                break;
+            if (isArmed)
+            {
+                sendCommandResponse(&enableWifi, lcsExecuting, DisarmFirst);
+                break;
+            }
+            sendCommandResponse(&enableWifi, lcsExecuting, "Starting WiFi...");
+            const uint32_t request = wifiRequest;
+            deferExecutionMillis(500, [request] {
+                if (request != wifiRequest)
+                    return;
+                if (isArmed)
+                    enableWifi.info = DisarmFirst;
+                else if (connectionState < MODE_STATES)
+                    setWifiUpdateMode();
+                else
+                    enableWifi.info = "WiFi switch unavailable";
+            });
+            break;
+        }
+        case lcsQuery:
+            sendCommandResponse(&enableWifi, enableWifi.step, enableWifi.info);
+            break;
+        case lcsCancel:
+            ++wifiRequest;
+            sendCommandResponse(&enableWifi, lcsIdle, "");
+            break;
+        }
     }, folder.common.id);
     std::snprintf(baseName, sizeof(baseName), "%.*s", MaxNameLength, config.GetEspNowSettings().name);
     refreshEspNowChannel();
