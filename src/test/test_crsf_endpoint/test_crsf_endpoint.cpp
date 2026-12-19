@@ -357,7 +357,7 @@ static int32_t writeParam(const propertiesCommon *param, std::initializer_list<u
 {
     uint8_t payload[4] = {};
     memcpy(payload, bytes.begin(), bytes.size());
-    testEndpoint->parameterUpdateReq(CRSF_ADDRESS_RADIO_TRANSMITTER, CRSF_FRAMETYPE_PARAMETER_WRITE, param->id, payload);
+    testEndpoint->parameterUpdateReq(CRSF_ADDRESS_RADIO_TRANSMITTER, CRSF_FRAMETYPE_PARAMETER_WRITE, param->id, payload, bytes.size());
     TEST_ASSERT_EQUAL_INT(1, writeCount);
     return lastWrittenValue;
 }
@@ -369,7 +369,7 @@ static const uint8_t *readParam(const propertiesCommon *param)
     // Parameter replies go out through the global router
     crsfRouter.addConnector(connector1);
     uint8_t chunk = 0;
-    testEndpoint->parameterUpdateReq(CRSF_ADDRESS_RADIO_TRANSMITTER, CRSF_FRAMETYPE_PARAMETER_READ, param->id, &chunk);
+    testEndpoint->parameterUpdateReq(CRSF_ADDRESS_RADIO_TRANSMITTER, CRSF_FRAMETYPE_PARAMETER_READ, param->id, &chunk, sizeof(chunk));
     crsfRouter.removeConnector(connector1);
 
     TEST_ASSERT_TRUE(connector1->forwardMessageCalled);
@@ -578,7 +578,7 @@ void test_Parameter_Write_WithoutCallbackIsIgnored()
     testEndpoint->registerParameter(&testInfoParam);
 
     uint8_t payload[] = {1};
-    testEndpoint->parameterUpdateReq(CRSF_ADDRESS_RADIO_TRANSMITTER, CRSF_FRAMETYPE_PARAMETER_WRITE, testInfoParam.common.id, payload);
+    testEndpoint->parameterUpdateReq(CRSF_ADDRESS_RADIO_TRANSMITTER, CRSF_FRAMETYPE_PARAMETER_WRITE, testInfoParam.common.id, payload, sizeof(payload));
 
     TEST_ASSERT_EQUAL_INT(0, writeCount);
 }

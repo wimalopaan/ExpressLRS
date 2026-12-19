@@ -97,8 +97,10 @@ protected:
      * @param parameterType The type of parameter being updated
      * @param parameterIndex The index of the parameter to update
      * @param payload Pointer to the start of the parameter payload or chunk number for multipart parameters
+     * @param payloadSize Number of bytes in the parameter payload (excluding CRC)
      */
-    void parameterUpdateReq(crsf_addr_e origin, uint8_t parameterType, uint8_t parameterIndex, void *payload);
+    void parameterUpdateReq(crsf_addr_e origin, uint8_t parameterType, uint8_t parameterIndex,
+                            const void *payload, size_t payloadSize);
 
     /**
      * Sends a command response back to the CRSF network.

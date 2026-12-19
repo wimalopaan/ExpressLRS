@@ -6,13 +6,14 @@
 ---- # License GPLv2: http://www.gnu.org/licenses/gpl-2.0.html               #
 ---- #                                                                       #
 ---- #########################################################################
-local EXITVER = "-- EXIT (Lua r18) --"
+local EXITVER = "-- EXIT (Lua r19) --"
 local deviceId = 0xEE
 local handsetId = 0xEA
 local deviceName = nil
 local lineIndex = 1
 local pageOffset = 0
 local edit = nil
+local stringEditor
 local fieldPopup
 local fieldTimeout = 0
 local loadQ = {}
@@ -299,9 +300,7 @@ end
 -- STRING
 local function fieldStringLoad(field, data, offset)
   field.value, offset = fieldGetStrOrOpts(data, offset)
-  if #data >= offset then
-    field.maxlen = data[offset]
-  end
+  field.maxlen = field.type == 10 and math.min(data[offset] or 0, 56) or nil
 end
 
 local function fieldStringDisplay(field, y, attr)
@@ -432,7 +431,7 @@ local functions = {
   nil,
   { load=fieldFloatLoad, save=fieldIntSave, display=fieldFloatDisplay },  --9 FLOAT(8)
   { load=fieldTextSelLoad, save=fieldIntSave, display=nil }, --10 SELECT(9)
-  { load=fieldStringLoad, save=nil, display=fieldStringDisplay }, --11 STRING(10) editing NOTIMPL
+  { load=fieldStringLoad, save=nil, display=fieldStringDisplay }, --11 STRING(10)
   { load=nil, save=fieldFolderOpen, display=fieldFolderDisplay }, --12 FOLDER(11)
   { load=fieldStringLoad, save=nil, display=fieldStringDisplay }, --13 INFO(12)
   { load=fieldCommandLoad, save=fieldCommandSave, display=fieldCommandDisplay }, --14 COMMAND(13)
@@ -549,7 +548,10 @@ local function refreshNext(skipPush)
         fieldTimeout = getTime() + fieldPopup.timeout
       end
     elseif command == 0x2D then
-      parseElrsV1Message(data)
+      local field = data[2] == deviceId and fields[data[3]]
+      if data[1] ~= handsetId or not field or field.type ~= 10 then
+        parseElrsV1Message(data)
+      end
     elseif command == 0x2E then
       parseElrsInfoMessage(data)
       forceRedraw = true
@@ -688,6 +690,86 @@ local function reloadRelatedFields(field)
   linkstatTimeout = fieldTimeout + 100
 end
 
+local keyboardChars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 !\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
+local keyboardActions = { "Save", "Backspace", "Clear" }
+local keyboardCols = 16
+
+local function runStringEditor(event, touchState)
+  local editor = stringEditor
+  local keyCount = #keyboardActions + #keyboardChars
+  local rows = math.max(1, math.floor(LCD_H / textSize) - 3)
+  local cell = math.floor(LCD_W / keyboardCols)
+  local actionWidth = math.floor(LCD_W / #keyboardActions)
+  local index = editor.key - #keyboardActions - 1
+  local pageSize = rows * keyboardCols
+  local first = index < 0 and 0 or math.floor(index / pageSize) * pageSize
+
+  if event == EVT_VIRTUAL_EXIT then
+    stringEditor = nil
+    return
+  elseif event == EVT_VIRTUAL_NEXT then
+    editor.key = editor.key % keyCount + 1
+  elseif event == EVT_VIRTUAL_PREV then
+    editor.key = (editor.key - 2) % keyCount + 1
+  elseif EVT_VIRTUAL_MENU and event == EVT_VIRTUAL_MENU then
+    editor.key = 1
+  elseif EVT_TOUCH_TAP and event == EVT_TOUCH_TAP and touchState and touchState.x and touchState.y then
+    local row = math.floor(touchState.y / textSize)
+    if row == 2 and touchState.x < actionWidth * #keyboardActions then
+      editor.key = math.floor(touchState.x / actionWidth) + 1
+      event = EVT_VIRTUAL_ENTER
+    elseif row >= 3 and touchState.x < cell * keyboardCols then
+      local key = #keyboardActions + first + (row - 3) * keyboardCols + math.floor(touchState.x / cell) + 1
+      if key <= keyCount then
+        editor.key = key
+        event = EVT_VIRTUAL_ENTER
+      end
+    end
+  end
+
+  if event == EVT_VIRTUAL_ENTER then
+    if editor.key == 1 then
+      local frame = { deviceId, handsetId, editor.field.id }
+      for i = 1, #editor.value do
+        frame[#frame + 1] = string.byte(editor.value, i)
+      end
+      frame[#frame + 1] = 0
+      if crossfireTelemetryPush(0x2D, frame) then
+        stringEditor = nil
+        reloadRelatedFields(editor.field)
+        return
+      end
+    elseif editor.key == 2 then
+      local last = #editor.value
+      while last > 1 and bit32.band(string.byte(editor.value, last), 0xC0) == 0x80 do
+        last = last - 1
+      end
+      editor.value = string.sub(editor.value, 1, math.max(0, last - 1))
+    elseif editor.key == 3 then
+      editor.value = ""
+    elseif #editor.value < editor.field.maxlen then
+      local char = editor.key - #keyboardActions
+      editor.value = editor.value .. string.sub(keyboardChars, char, char)
+    end
+  end
+
+  lcd.clear()
+  lcd.drawText(0, 0, editor.field.name)
+  lcd.drawText(0, textSize, editor.value .. "_")
+  for i, label in ipairs(keyboardActions) do
+    lcd.drawText((i - 1) * actionWidth, 2 * textSize, label, editor.key == i and INVERS or 0)
+  end
+  index = editor.key - #keyboardActions - 1
+  first = index < 0 and first or math.floor(index / pageSize) * pageSize
+  for i = first + 1, math.min(first + pageSize, #keyboardChars) do
+    local ch = string.sub(keyboardChars, i, i)
+    local col = (i - first - 1) % keyboardCols
+    local row = math.floor((i - first - 1) / keyboardCols)
+    lcd.drawText(col * cell, (row + 3) * textSize, ch == " " and "_" or ch,
+      editor.key == i + #keyboardActions and INVERS or 0)
+  end
+end
+
 local function handleDevicePageEvent(event)
   if #fields == 0 then --if there is no field yet
     return
@@ -720,6 +802,10 @@ local function handleDevicePageEvent(event)
     else
       local field = getField(lineIndex)
       if field and field.name then
+        if not field.grey and field.type == 10 and (field.maxlen or 0) > 0 then
+          stringEditor = { field = field, value = field.value, key = 1 }
+          return
+        end
         -- Editable fields
         if not field.grey and field.type < 10 then
           edit = not edit
@@ -752,6 +838,10 @@ end
 -- Main
 local function runDevicePage(event)
   handleDevicePageEvent(event)
+  if stringEditor then
+    runStringEditor(0)
+    return
+  end
 
   lcd_title()
 
@@ -950,6 +1040,17 @@ end
 local function run(event, touchState)
   if event == nil then return 2 end
   if checkCrsfModule then return checkCrsfModule() end
+
+  if stringEditor then
+    local touchTap = EVT_TOUCH_TAP and event == EVT_TOUCH_TAP
+    event = (not touchTap and touch2evt and touch2evt(event, touchState)) or event
+    refreshNext(touchTap or event == EVT_VIRTUAL_ENTER)
+    runStringEditor(event, touchState)
+    if not stringEditor then
+      runDevicePage(0)
+    end
+    return exitscript
+  end
 
   event = (touch2evt and touch2evt(event, touchState)) or event
   -- If ENTER pressed, skip any pushing this loop to reserve queue for the save command

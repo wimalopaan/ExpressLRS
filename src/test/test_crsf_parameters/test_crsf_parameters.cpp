@@ -117,7 +117,7 @@ void tearDown()
 
 static void readParameter(const uint8_t id, uint8_t chunk)
 {
-    endpoint->parameterUpdateReq(CRSF_ADDRESS_RADIO_TRANSMITTER, CRSF_FRAMETYPE_PARAMETER_READ, id, &chunk);
+    endpoint->parameterUpdateReq(CRSF_ADDRESS_RADIO_TRANSMITTER, CRSF_FRAMETYPE_PARAMETER_READ, id, &chunk, sizeof(chunk));
 }
 
 static void writeParameter(const uint8_t id, const uint8_t *value)
@@ -125,7 +125,7 @@ static void writeParameter(const uint8_t id, const uint8_t *value)
     // payload buffer is sized like a real CRSF frame so wider types can be read
     uint8_t payload[CRSF_MAX_PACKET_LEN] {};
     memcpy(payload, value, 4);
-    endpoint->parameterUpdateReq(CRSF_ADDRESS_RADIO_TRANSMITTER, CRSF_FRAMETYPE_PARAMETER_WRITE, id, payload);
+    endpoint->parameterUpdateReq(CRSF_ADDRESS_RADIO_TRANSMITTER, CRSF_FRAMETYPE_PARAMETER_WRITE, id, payload, sizeof(payload));
 }
 
 static void writeU8(const uint8_t id, const uint8_t value)
@@ -250,6 +250,56 @@ void test_write_hidden_uint8_still_range_checked()
     TEST_ASSERT_FALSE(callbackCalled);
 }
 
+static char stringValue[5];
+static editableStringParameter stringParam{{"Name", CRSF_STRING}, stringValue, 4, [](const char *value) {
+    if (strcmp(value, " ") == 0)
+        return false;
+    strcpy(stringValue, value);
+    return true;
+}};
+
+static void writeString(const char *value, size_t size)
+{
+    endpoint->parameterUpdateReq(CRSF_ADDRESS_RADIO_TRANSMITTER, CRSF_FRAMETYPE_PARAMETER_WRITE,
+                                 stringParam.common.id, value, size);
+}
+
+void test_string_read_write_and_reset()
+{
+    strcpy(stringValue, "old");
+    endpoint->registerParameter(&stringParam);
+    readParameter(stringParam.common.id, 0);
+    const auto *entry = reinterpret_cast<const crsf_ext_header_t *>(connector.lastMessage);
+    TEST_ASSERT_EQUAL_UINT8(CRSF_FRAMETYPE_PARAMETER_SETTINGS_ENTRY, entry->type);
+    const uint8_t expected[] = {stringParam.common.id, 0, 0, CRSF_STRING, 'N', 'a', 'm', 'e', 0, 'o', 'l', 'd', 0, 4};
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(expected, entry->payload, sizeof(expected));
+
+    for (const auto *value : {"Test", ""})
+    {
+        connector.reset();
+        writeString(value, strlen(value) + 1);
+        TEST_ASSERT_EQUAL_STRING(value, stringValue);
+        TEST_ASSERT_EQUAL_UINT32(1, connector.forwardCount);
+        const auto *ack = reinterpret_cast<const crsf_ext_header_t *>(connector.lastMessage);
+        TEST_ASSERT_EQUAL_UINT8(CRSF_FRAMETYPE_PARAMETER_WRITE, ack->type);
+        TEST_ASSERT_EQUAL_UINT8(stringParam.common.id, ack->payload[0]);
+        TEST_ASSERT_EQUAL_STRING(value, reinterpret_cast<const char *>(ack->payload + 1));
+    }
+}
+
+void test_bad_string_writes_leave_value_unchanged()
+{
+    strcpy(stringValue, "old");
+    endpoint->registerParameter(&stringParam);
+    writeString(nullptr, 0);
+    writeString("Test", 4);
+    writeString("a\0b", 4);
+    writeString("Tests", 6);
+    writeString(" ", 2);
+    TEST_ASSERT_EQUAL_STRING("old", stringValue);
+    TEST_ASSERT_EQUAL_UINT32(0, connector.forwardCount);
+}
+
 int main(int argc, char **argv)
 {
     crsfRouter.addConnector(&connector);
@@ -264,6 +314,8 @@ int main(int argc, char **argv)
     RUN_TEST(test_write_uint16_range);
     RUN_TEST(test_write_selection_range);
     RUN_TEST(test_write_hidden_uint8_still_range_checked);
+    RUN_TEST(test_string_read_write_and_reset);
+    RUN_TEST(test_bad_string_writes_leave_value_unchanged);
     UNITY_END();
 
     return 0;

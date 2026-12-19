@@ -213,7 +213,12 @@ uint8_t CRSFEndpoint::sendParameter(const crsf_addr_e origin, const crsf_frame_t
     case CRSF_UINT16:
         dataEnd = int16ParameterToArray((int16Parameter *)parameter, chunkStart);
         break;
-    case CRSF_STRING: // fallthrough
+    case CRSF_STRING: {
+        const auto *field = reinterpret_cast<const editableStringParameter *>(parameter);
+        dataEnd = (uint8_t *)stpcpy((char *)chunkStart, field->value) + 1;
+        *dataEnd = field->maxLength;
+        break;
+    }
     case CRSF_INFO:
         dataEnd = stringParameterToArray((stringParameter *)parameter, chunkStart);
         break;
@@ -228,9 +233,9 @@ uint8_t CRSFEndpoint::sendParameter(const crsf_addr_e origin, const crsf_frame_t
         return 0;
     }
 
-    // dataEnd points to the end of the last string
+    // dataEnd points to the last byte of the parameter data
     // -2 bytes chunk header: FieldId, ChunksRemain
-    // +1 for the null on the last string
+    // +1 to include that byte
     const uint8_t dataSize = (dataEnd - chunkBuffer) - 2 + 1;
     // Maximum number of chunked bytes that can be sent in one response
     // CRSF header/CRC: Dest, Len, Type, ExtSrc, ExtDst, CRC
@@ -337,29 +342,65 @@ static bool isParameterValueValid(const propertiesCommon *parameter, const int32
     }
 }
 
-void CRSFEndpoint::parameterUpdateReq(const crsf_addr_e origin, const uint8_t parameterType, const uint8_t parameterIndex, void *payload)
+void CRSFEndpoint::parameterUpdateReq(const crsf_addr_e origin, const uint8_t parameterType,
+                                      const uint8_t parameterIndex, const void *payload, const size_t payloadSize)
 {
     propertiesCommon *parameter = parameterIndex < MAX_CRSF_PARAMETERS ? paramDefinitions[parameterIndex] : nullptr;
     requestOrigin = origin;
-    uint8_t parameterArg = *((uint8_t *)payload);
+    if (parameterType != CRSF_FRAMETYPE_DEVICE_PING && payloadSize == 0)
+    {
+        DBGLN("Missing CRSF parameter payload");
+        return;
+    }
+    const auto *argBytes = static_cast<const uint8_t *>(payload);
+    const uint8_t parameterArg = payloadSize ? argBytes[0] : 0;
 
     switch (parameterType)
     {
     case CRSF_FRAMETYPE_PARAMETER_WRITE:
-        if (parameterIndex < MAX_CRSF_PARAMETERS && paramCallbacks[parameterIndex])
+        if (parameter && (parameter->type & CRSF_FIELD_TYPE_MASK) == CRSF_STRING)
         {
-            uint8_t *argBytes = (uint8_t*)payload;
+            const auto *field = reinterpret_cast<const editableStringParameter *>(parameter);
+            if (payloadSize > size_t(field->maxLength) + 1 ||
+                payloadSize > CRSF_MAX_PACKET_LEN - sizeof(crsf_ext_header_t) - CRSF_FRAME_CRC_SIZE - 1 ||
+                memchr(payload, '\0', payloadSize) != argBytes + payloadSize - 1)
+            {
+                DBGLN("Invalid CRSF string for [%s]", parameter->name);
+                break;
+            }
+            if (field->write && field->write(static_cast<const char *>(payload)))
+            {
+                uint8_t reply[CRSF_MAX_PACKET_LEN];
+                auto *message = reinterpret_cast<crsf_ext_header_t *>(reply);
+                message->payload[0] = parameterIndex;
+                memcpy(message->payload + 1, payload, payloadSize);
+                crsfRouter.SetExtendedHeaderAndCrc(message, CRSF_FRAMETYPE_PARAMETER_WRITE,
+                    CRSF_EXT_FRAME_SIZE(payloadSize + 1), origin, device_id);
+                crsfRouter.deliverMessageTo(origin, reinterpret_cast<crsf_header_t *>(reply));
+            }
+        }
+        else if (parameter && paramCallbacks[parameterIndex])
+        {
             int32_t arg = 0;
             const uint8_t dataType = parameter->type & CRSF_FIELD_TYPE_MASK;
             switch (dataType)
             {
                 case CRSF_UINT32:
                 case CRSF_INT32:
-                    arg = (argBytes[0] << 24) | (argBytes[1] << 16) | (argBytes[2] << 8) | argBytes[3];
-                    if (dataType == CRSF_INT32) arg = (int32_t)arg;
+                    if (payloadSize < 4)
+                    {
+                        DBGLN("Truncated CRSF parameter [%s]", parameter->name);
+                        return;
+                    }
+                    arg = (uint32_t(argBytes[0]) << 24) | (argBytes[1] << 16) | (argBytes[2] << 8) | argBytes[3];
                     break;
                 case CRSF_UINT16:
                 case CRSF_INT16:
+                    if (payloadSize < 2)
+                    {
+                        DBGLN("Truncated CRSF parameter [%s]", parameter->name);
+                        return;
+                    }
                     arg = (argBytes[0] << 8) | argBytes[1];
                     if (dataType == CRSF_INT16) arg = (int16_t)arg;
                     break;
@@ -380,7 +421,7 @@ void CRSFEndpoint::parameterUpdateReq(const crsf_addr_e origin, const uint8_t pa
             // While the command is executing, the handset will send `WRITE state=lcsQuery`.
             // paramCallbacks will set the value when nextStatusChunk == 0, or send any
             // remaining chunks when nextStatusChunk != 0
-            if (parameterArg == lcsQuery && nextStatusChunk != 0)
+            if (dataType == CRSF_COMMAND && parameterArg == lcsQuery && nextStatusChunk != 0)
             {
                 pushResponseChunk((commandParameter *)parameter);
             }
