@@ -19,9 +19,19 @@ extern "C"
 
 #include "logging.h"
 
+#ifndef WMESPNOW_CHANNEL
+#define WMESPNOW_CHANNEL 1
+#endif
+#ifndef WMESPNOW_TX_DBM
+#define WMESPNOW_TX_DBM 10
+#endif
+
 namespace
 {
-constexpr uint8_t WifiChannel = 1;
+static_assert(WMESPNOW_CHANNEL >= 1 && WMESPNOW_CHANNEL <= 13, "WMESPNOW_CHANNEL must be 1 to 13");
+constexpr uint8_t WifiChannel{WMESPNOW_CHANNEL};
+constexpr int WifiTxPowerDbm{WMESPNOW_TX_DBM};
+static_assert(WifiTxPowerDbm >= 2 && WifiTxPowerDbm <= 20, "WMESPNOW_TX_DBM must be 2 to 20");
 EspNowRadio::ReceiveCallback receiveCallback = nullptr;
 EspNowRadio::SentCallback sentCallback = nullptr;
 
@@ -86,6 +96,12 @@ bool EspNowRadio::start(EspNowProtocol::Mac &mac, const ReceiveCallback receive,
         ERRLN("ESP-NOW Wi-Fi channel/power-save setup failed");
         return false;
     }
+    const auto powerResult = esp_wifi_set_max_tx_power(WifiTxPowerDbm * 4);
+    if (powerResult != ESP_OK)
+    {
+        ERRLN("ESP-NOW Wi-Fi TX power setup failed (%d dBm): %d", WifiTxPowerDbm, powerResult);
+        return false;
+    }
     const auto initResult = esp_now_init();
 #else
     if (!wifi_set_channel(WifiChannel) || !wifi_set_sleep_type(NONE_SLEEP_T))
@@ -93,6 +109,7 @@ bool EspNowRadio::start(EspNowProtocol::Mac &mac, const ReceiveCallback receive,
         ERRLN("ESP-NOW Wi-Fi channel/power-save setup failed");
         return false;
     }
+    WiFi.setOutputPower(WifiTxPowerDbm);
     const auto initResult = esp_now_init();
 #endif
     if (initResult != 0)
