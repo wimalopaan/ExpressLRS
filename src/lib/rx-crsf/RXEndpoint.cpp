@@ -18,6 +18,21 @@
 extern void reset_into_bootloader();
 extern RXOTAConnector otaConnector;
 
+#if defined(WMEXTENSION) && defined(TARGET_RX)
+static void decodeLegacySwitch(MultiSwitch &msw, const crsf_header_t *message)
+{
+    if (message->frame_size > CRSF_MAX_PACKET_LEN - 2) return;
+    const auto *ext = reinterpret_cast<const crsf_ext_header_t *>(message);
+#ifdef HAS_WM_MULTISWITCH
+    if (ext->orig_addr != CRSF_ADDRESS_RADIO_TRANSMITTER) return;
+#endif
+    const auto *bytes = reinterpret_cast<const uint8_t *>(message);
+    const uint8_t size = message->frame_size - 4;
+    const bool validCommandCrc = crsfCommandCrc(bytes + 2, message->frame_size - 2) == ext->payload[size - 1];
+    msw.decode(ext->payload, size, validCommandCrc);
+}
+#endif
+
 RXEndpoint::RXEndpoint()
     : RxTxEndpoint(CRSF_ADDRESS_CRSF_RECEIVER)
 {
@@ -38,7 +53,12 @@ bool RXEndpoint::handleRaw(const CRSFConnector *connector, const crsf_header_t *
         {
             if (!WmMultiSwitch::acceptsRouterInput(connector)) return true;
             if (ext->dest_addr >= 0xc0 && ext->dest_addr <= 0xcf)
+            {
+#if defined(WMSUMDV3_SWITCH) || defined(WMRGBLED_SWITCH)
+                decodeLegacySwitch(msw, message);
+#endif
                 WmMultiSwitch::receive(message);
+            }
         }
     }
 #endif
@@ -103,10 +123,9 @@ void RXEndpoint::handleMessage(const crsf_header_t *message)
     else if (message->type == CRSF_FRAMETYPE_COMMAND && message->frame_size >= 6 &&
              extMessage->payload[0] == CRSF_COMMAND_SWITCH)
     {
+        decodeLegacySwitch(msw, message);
 #ifdef HAS_WM_MULTISWITCH
         WmMultiSwitch::receive(message);
-#else
-        msw.decode(extMessage->payload, message->frame_size - 4);
 #endif
     }
 #endif

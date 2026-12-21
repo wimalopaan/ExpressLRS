@@ -171,7 +171,7 @@ static void servoWrite(uint8_t ch, uint16_t us)
 #if defined(WMEXTENSION) && !defined(HAS_WM_MULTISWITCH)
     else {
         // in failsafe the failsafe value wins over the MultiSwitch state
-        const bool useMsw = !servoWriteFailsafe && crsfReceiver.multiSwitch().hasData();
+        const bool useMsw = !servoWriteFailsafe && crsfReceiver.multiSwitch().hasSwitchData();
         const bool pwmChanged = (pwmChannelValues[ch] != us); 
         const bool mswChanged = useMsw && (mswState[ch] != crsfReceiver.multiSwitch().state(ch));
         const bool changed = pwmChanged || mswChanged;
