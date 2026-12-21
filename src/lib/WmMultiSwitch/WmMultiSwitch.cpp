@@ -1,12 +1,23 @@
 #include "WmMultiSwitch.h"
 
 #include <algorithm>
+#if defined(WMEXTENSION) && defined(TARGET_RX) && (defined(WMSUMDV3_SWITCH) || defined(WMRGBLED_SWITCH))
+#include "../../src/rx_wmextension.h"
+#endif
 
 namespace WmMultiSwitch
 {
 namespace
 {
 bool reached(uint32_t now, uint32_t deadline) { return int32_t(now - deadline) >= 0; }
+
+bool isLocalAddress(const Settings &settings, uint8_t address)
+{
+#if defined(WMEXTENSION) && defined(TARGET_RX) && (defined(WMSUMDV3_SWITCH) || defined(WMRGBLED_SWITCH))
+    if (MultiSwitch::reservesAddress(address)) return false;
+#endif
+    return address == settings.physical || address == settings.virtualAddress;
+}
 
 const char *morseCode(char ch)
 {
@@ -125,20 +136,19 @@ void Engine::set(uint8_t address, unsigned index, bool on, uint32_t now)
 bool Engine::addressedCommand(const Settings &cfg, const uint8_t *p, size_t size)
 {
     if (size < 2) return false;
-    const auto local = [&](uint8_t address) { return address == cfg.physical || address == cfg.virtualAddress; };
     switch (p[0])
     {
     case Set:
-        return size == 3 && local(p[1]);
+        return size == 3 && isLocalAddress(cfg, p[1]);
     case Set4:
-        return size == 4 && local(p[1]);
+        return size == 4 && isLocalAddress(cfg, p[1]);
     case Set4M:
         if (size != 2 + 3U * p[1]) return false;
         for (size_t i = 2; i < size; i += 3)
-            if (local(p[i])) return true;
+            if (isLocalAddress(cfg, p[i])) return true;
         return false;
     case Prop:
-        return size == 4 && p[2] < Outputs &&
+        return size == 4 && p[2] < Outputs && isLocalAddress(cfg, p[1]) &&
             ((p[1] == cfg.physical && cfg.output[p[2]].pwm) ||
              (p[1] == cfg.virtualAddress && p[2] == 4 && cfg.virtuals && cfg.dim));
     default:
@@ -167,6 +177,7 @@ bool Engine::command(const uint8_t *p, size_t size, bool broadcast, uint32_t now
         return true;
     }
     const auto bits = [&](uint8_t address, unsigned value, unsigned width) {
+        if (!isLocalAddress(settings, address)) return;
         for (unsigned i = 0; i < Outputs; ++i) set(address, i, (value >> (width * i)) & ((1U << width) - 1), now);
     };
     switch (p[0])
@@ -185,7 +196,7 @@ bool Engine::command(const uint8_t *p, size_t size, bool broadcast, uint32_t now
             bits(p[i], (unsigned(p[i + 1]) << 8) | p[i + 2], 2);
         break;
     case Prop:
-        if (size != 4 || p[2] >= Outputs) return false;
+        if (size != 4 || p[2] >= Outputs || !isLocalAddress(settings, p[1])) return false;
         if (p[1] == settings.physical && settings.output[p[2]].pwm)
             outputs[p[2]].remote = std::min<uint8_t>(100, p[3]);
         else if (p[1] == settings.virtualAddress && p[2] == 4 && settings.virtuals && settings.dim)

@@ -75,8 +75,8 @@ void WS281BsetLED(int index, uint32_t color)
 
 void WS281BsetLED(uint32_t color)
 {
-#if defined(WMEXTENSION) && defined(TARGET_RX)
-    if (crsfReceiver.multiSwitch().hasData()) {
+#if defined(WMEXTENSION) && defined(WMRGBLED_SWITCH) && defined(TARGET_RX)
+    if (crsfReceiver.multiSwitch().hasLedData()) {
         if (OPT_WS2812_IS_GRB)
         {
             stripgrb->SetPixelColor(statusLEDs[0], RgbColor(color >> 16, color >> 8, color));
@@ -296,7 +296,7 @@ constexpr uint8_t LEDSEQ_UPDATE[] = { 20, 5, 5, 5, 5, 40 };   // 200ms on, 2x 50
 
 static blinkyColor_t blinkyColor;
 
-#if defined(WMEXTENSION) && defined(TARGET_RX)
+#if defined(WMEXTENSION) && defined(WMRGBLED_SWITCH) && defined(TARGET_RX)
 void updateSwitchLeds() {
     for (int i=1 ; i<statusLEDcount ; i++)
     {
@@ -475,8 +475,8 @@ static int timeout()
         // Set the color and we're done!
         blinkyColor.h = ExpressLRS_currAirRate_Modparams->index * 256 / RATE_MAX;
         blinkyColor.v = fmap(POWERMGNT::currPower(), 0, PWR_COUNT-1, 10, 128);
-#if defined(WMEXTENSION) && defined(TARGET_RX)
-            if (crsfReceiver.multiSwitch().hasData()) {
+#if defined(WMEXTENSION) && defined(WMRGBLED_SWITCH) && defined(TARGET_RX)
+            if (crsfReceiver.multiSwitch().hasLedData()) {
                 updateSwitchLeds();
             }
             WS281BsetLED(HsvToRgb(blinkyColor));

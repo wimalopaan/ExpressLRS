@@ -250,14 +250,13 @@ void SerialSUMD3::composeFrame(const uint8_t fCode, const uint32_t* const channe
                 data[i++] = us & 0x00ff;
             }
         }
-        data[i++] = crsfReceiver.multiSwitch().switches()[1];
-        data[i++] = crsfReceiver.multiSwitch().switches()[0];
-        data[i++] = crsfReceiver.multiSwitch().switches()[3];
-        data[i++] = crsfReceiver.multiSwitch().switches()[2];
-        data[i++] = crsfReceiver.multiSwitch().switches()[5];
-        data[i++] = crsfReceiver.multiSwitch().switches()[4];
-        data[i++] = crsfReceiver.multiSwitch().switches()[7];
-        data[i++] = crsfReceiver.multiSwitch().switches()[6];
+        for (uint8_t group = 0; group < 8; ++group) {
+#ifdef WMSUMDV3_SWITCH
+            data[i++] = crsfReceiver.multiSwitch().switches()[group ^ 1];
+#else
+            data[i++] = 0;
+#endif
+        }
     }
     data[i++] = fCode;
     data[i++] = 0; // aging counter
