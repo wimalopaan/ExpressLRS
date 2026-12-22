@@ -16,15 +16,17 @@ Stand dieser Vorgaben; eigene Build-Flags können davon abweichen.
 |===
 | Build-Option | Vorgabe | Funktion
 
-| `WMEXTENSION` | Ein | WM-Basis: klassisches CRSF-Schalten und RGB, erweiterte Kanaldaten, SUMD V3, PWM-Modus `Disabled`.
+| `WMEXTENSION` | Ein | WM-Basis: erweiterte Kanaldaten, SUMD V3 und PWM-Modus `Disabled`. Voraussetzung für die WM-Schaltoptionen.
 | `WMCRSF_CHAN_EXT` | Ein | 32-Kanal-Erweiterung für kompatible TX- und RX-Builds.
 | `WMSUMDV3_SWAP` | Ein | Legt bei SUMD V3 standardmäßig CH17–32 auf den ersten 16-Kanal-Block.
+| `WMSUMDV3_SWITCH` | Ein | Gibt CRSF-Schalter der Adressen `240`–`247` über SUMD V3 aus.
+| `WMRGBLED_SWITCH` | Ein | Steuert Ein/Aus und Farbe der Empfänger-RGB-LEDs über die CRSF-Adressen `248`–`255`.
 | `WMCRSF_CH_OUT_CONCAT` | Ein | Gibt den normalen und den erweiterten CRSF-Kanalframe direkt nacheinander aus, falls beide freigegeben sind.
 | `WMCRSF_NO_HIGH_CHANNELS` | Ein | Unterdrückt den erweiterten CRSF-Kanalframe am seriellen Ausgang; schaltet weder den 32-Kanal-Funkmodus noch SUMD/SBUS ab.
 | `WMFILTER32`, `WMFILTER32W=500` | Ein | Glättet die in der erweiterten Full-Resolution-Implementierung empfangenen Kanäle.
 | `WMESCAPE32` | Ein | ESCape32-Protokoll und Web-Firmware-Update auf ESP32-Empfängern.
 | `WMESCAPE32_USE_SIMULTANEOUSLY` | Aus | Experimenteller gleichzeitiger ESCape32-Betrieb auf beiden zusätzlichen UARTs, sofern vorhanden.
-| `WMMULTISWITCH` | Aus | Neue Multiswitch-Anwendung auf ESP32-Empfängern; ersetzt den klassischen CRSF-Schaltdecoder.
+| `WMMULTISWITCH` | Aus | Integrierter MultiSwitch für lokale Ausgänge auf ESP32-Empfängern.
 | `WMESPNOW` | Aus | ESP-NOW-Brücke auf einem ExpressLRS-Empfänger (Master).
 | `WMESPNOW_SLAVE` | Aus | Slave-fähiger Empfänger-Build; benötigt `WMESPNOW`. Zusammen mit `WMMULTISWITCH` ist auf HF-freier Hardware auch direktes CRSF-UART wählbar.
 | `WMESPNOW_TELEMETRY_BROADCAST` | Aus | Master leitet zusätzlich gewöhnliche CRSF-Telemetrie an Slaves weiter.
@@ -322,13 +324,25 @@ Eingang etwa zweimal pro Sekunde als CRSF-Passthrough (`0x7F`, App-ID `6100`).
 Für Musterverkettung und Zustandsspiegelung über mehrere ESP-NOW-Slaves
 braucht auch der Master `WMMULTISWITCH`.
 
-**Abgrenzung:** Ohne `WMMULTISWITCH` wertet `WMEXTENSION` die klassischen
-Schaltadressen `240–247` und die klassischen LED-/RGB-Adressen `248–255`
-aus. `On/Off` kann dann von den klassischen CRSF-Schaltbits gesteuert werden;
-ohne Schaltbits greift der RC-Kanal. Mit `WMMULTISWITCH` ist dieser Decoder
-aus. `On/Off` bleibt ein RC-Kanalausgang und für CRSF-Schaltbefehle wird
-**MultiSwitch** gewählt. Die separaten WM-Zusatzkanalbefehle (CRSF-CC)
-bleiben in beiden Builds verfügbar.
+**Abgrenzung:** `WMSUMDV3_SWITCH` und `WMRGBLED_SWITCH` benötigen
+`WMEXTENSION` und funktionieren mit und ohne `WMMULTISWITCH`. Beide sind
+in `[wm]` standardmäßig aktiv. Zum Abschalten die jeweilige `-D`-Zeile in
+`src/platformio.ini` auskommentieren. Jede aktive Option reserviert
+ihren Adressbereich im CRSF-Nutzinhalt. Diese Adressen nicht als physische oder
+virtuelle Adresse des integrierten MultiSwitch verwenden. Bei `SET4M` wird
+jeder Eintrag anhand seiner eigenen Adresse zugeordnet.
+
+`WMRGBLED_SWITCH` steuert auf `248`–`255` acht Gruppen mit je acht
+LED-Einträgen. `SET`, `SET4` und `SET4M` schalten die LEDs; `SETRGB` setzt
+ihre Farbe. Die erste Status-LED bleibt der Statusanzeige vorbehalten.
+Ohne diese Option bleibt nur die normale Statusanzeige.
+
+Ohne `WMMULTISWITCH` kann der PWM-Modus `On/Off` weiterhin die klassischen
+CRSF-Schaltbits auf `240`–`247` nutzen, auch wenn die SUMD-V3-Schalterweitergabe
+abgeschaltet ist. Liegen keine Schaltbits vor, greift der RC-Kanal.
+Mit `WMMULTISWITCH` bleibt `On/Off` ein RC-Kanalausgang; für lokale
+CRSF-Schaltausgänge wird **MultiSwitch** gewählt. Die separaten
+WM-Zusatzkanalbefehle (CRSF-CC) bleiben in beiden Builds verfügbar.
 
 [[standalone-multiswitch]]
 === Eigenständiger Multiswitch auf dem ESP32-C3 Super Mini
@@ -369,7 +383,11 @@ oben beschriebene gemeinsame ELRS-Build verwenden.
   angeschlossene Gerät muss `0x26` verstehen.
 - **SUMD** in einem WM-RX-Build verwendet SUMD V3. `WMSUMDV3_SWAP` legt
   CH17–32 in den ersten 16-Kanal-Block, etwa für Geräte, die nur diesen
-  Block auswerten. Bei SBUS auf ESP32 verwendet im erweiterten Build
+  Block auswerten. `WMSUMDV3_SWITCH` gibt die acht 8er-Schaltergruppen
+  (`240`–`247`) als 64 Schaltbits im Frame `0x05` aus. `SET64` adressiert
+  `240` und wählt die Gruppe separat (Index `0`–`7`). Ohne die Option
+  bleiben die acht Schalterbytes null; die Kanalübertragung ändert sich nicht.
+- Bei SBUS auf ESP32 verwendet im erweiterten Build
   der Hauptport CH1–16 und **Serial2** (UART1) CH17–32.
 - Für PWM stehen die zusätzlichen Eingangsnummern zur Verfügung. Es muss
   ein Link- oder Zusatzkanalmodus gewählt sein, der den gewünschten Kanal
