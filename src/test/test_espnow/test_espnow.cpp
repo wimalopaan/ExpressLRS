@@ -9,6 +9,10 @@
 #include <cstring>
 #include <vector>
 
+void wmLifecycleSelectsRadioAndAppliesSavedName();
+void wmLifecycleRegistersEnabledConnectorAndKeepsDeviceFirst();
+void wmLifecycleCommitsOnlyOutsideBindingAndExcludedStates();
+
 namespace
 {
 const EspNowProtocol::Uid Uid = {{1, 2, 3, 4, 5, 6}};
@@ -1235,6 +1239,9 @@ void test_partial_radio_pins_never_fall_back_to_espnow()
 int main()
 {
     UNITY_BEGIN();
+    RUN_TEST(wmLifecycleSelectsRadioAndAppliesSavedName);
+    RUN_TEST(wmLifecycleRegistersEnabledConnectorAndKeepsDeviceFirst);
+    RUN_TEST(wmLifecycleCommitsOnlyOutsideBindingAndExcludedStates);
     RUN_TEST(test_packet_codec_preserves_cycle_wire_format_and_decodes_payload_view);
     RUN_TEST(test_packet_codec_preserves_reply_wire_format_and_validates_join);
     RUN_TEST(test_packet_decoder_rejects_invalid_envelopes_without_replacing_output);

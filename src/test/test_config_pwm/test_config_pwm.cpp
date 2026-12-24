@@ -23,6 +23,12 @@ static constexpr uint32_t MODE_BITS = (0x0FU << 16) | (1U << 24);
 // Every other field set, so a mode write that touches them shows up
 static constexpr uint32_t OTHER_FIELDS = ~MODE_BITS;
 
+void wmConfigLoadsAndValidatesEspNowRecord();
+void wmConfigWritesAndResetsOnlyExpectedStorage();
+void wmConfigMigratesV11WithoutChangingOtherBits();
+void wmConfigKeepsSerial3FieldWithoutSerial3Support();
+void standardConfigDoesNotApplyWmMigration();
+
 void test_mode_round_trips_all_modes()
 {
     for (uint8_t mode = som50Hz; mode <= somMultiStatus; mode++)
@@ -102,5 +108,10 @@ int main(int argc, char **argv)
     RUN_TEST(test_mode_bit_positions_match_web_ui);
     RUN_TEST(test_raw_with_bit24_clear_reads_back_unchanged);
     RUN_TEST(test_extended_input_and_serial3_mode_round_trip_independently);
+    RUN_TEST(wmConfigLoadsAndValidatesEspNowRecord);
+    RUN_TEST(wmConfigWritesAndResetsOnlyExpectedStorage);
+    RUN_TEST(wmConfigMigratesV11WithoutChangingOtherBits);
+    RUN_TEST(wmConfigKeepsSerial3FieldWithoutSerial3Support);
+    RUN_TEST(standardConfigDoesNotApplyWmMigration);
     return UNITY_END();
 }

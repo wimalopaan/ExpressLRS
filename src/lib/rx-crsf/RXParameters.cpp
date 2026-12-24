@@ -12,9 +12,7 @@
 #include "helpers.h"
 #include "rxtx_intf.h"
 #include "logging.h"
-#if defined(WMEXTENSION) && defined(WMMULTISWITCH)
-#include "WmMultiSwitchDevice.h"
-#endif
+#include "WmRxParameters.h"
 
 #define RX_HAS_SERIAL1 (GPIO_PIN_SERIAL1_TX != UNDEF_PIN || OPT_HAS_SERVO_OUTPUT)
 #if defined(HAS_SERIAL3)
@@ -40,9 +38,7 @@ static char pwmModes[] = "50Hz;60Hz;100Hz;160Hz;333Hz;400Hz;10kHzDuty;On/Off;DSh
 #if defined(HAS_SERIAL3)
     ";Serial3 RX;Serial3 TX"
 #endif
-#ifdef HAS_WM_MULTISWITCH
-    ";;MultiSwitch;Switch Status"
-#endif
+    WM_RX_PWM_MODE_SUFFIX
     ;
 
 static selectionParameter luaSerialProtocol = {
@@ -55,11 +51,7 @@ static selectionParameter luaSerialProtocol = {
 #if defined(PLATFORM_ESP32)
 // eSerial1Protocol, the protocols of Serial2 and Serial3
 #define SERIAL1_PROTOCOL_OPTIONS "Off;CRSF;Inverted CRSF;SBUS;Inverted SBUS;SUMD;DJI RS Pro;HoTT Telemetry;Tramp;SmartAudio;DisplayPort;GPS;Scorpion"
-#if defined(WMEXTENSION) && defined(WMESCAPE32)
-#define SERIAL1_PROTOCOL_OPTIONS_WITH_EXTENSIONS SERIAL1_PROTOCOL_OPTIONS ";ESCape32"
-#else
-#define SERIAL1_PROTOCOL_OPTIONS_WITH_EXTENSIONS SERIAL1_PROTOCOL_OPTIONS
-#endif
+#define SERIAL1_PROTOCOL_OPTIONS_WITH_EXTENSIONS SERIAL1_PROTOCOL_OPTIONS WM_RX_SERIAL_PROTOCOL_SUFFIX
 
 static selectionParameter luaSerial1Protocol = {
     {"Protocol2", CRSF_TEXT_SELECTION},
@@ -191,11 +183,7 @@ static int8Parameter luaMappingChannelIn = {
     {
       0,                 // value
       1,                 // min
-#if defined(WMEXTENSION) && defined(WMCRSF_CHAN_EXT)
-      CRSF_NUM_CHANNELS + CRSF_EXTRA_CHANNELS, // max
-#else
-      CRSF_NUM_CHANNELS, // max
-#endif
+      WmRxParameters::InputChannels, // max
     }
   },
   STR_EMPTYSPACE
@@ -266,14 +254,8 @@ static commandParameter luaBindMode = {
 
 static uint8_t sanitizePwmMode(uint8_t mode)
 {
-#ifdef HAS_WM_MULTISWITCH
-    if (mode == somMultiSwitch || mode == somMultiStatus)
+    if (WmPwmConfig::preservesMode(mode))
         return mode;
-#endif
-#if defined(WMEXTENSION)
-    if (mode == somPwm)
-        return mode;
-#endif
     return OPT_PWM_OUT_ONLY && mode >= somSerial ? som50Hz : mode;
 }
 
@@ -458,11 +440,7 @@ void RXEndpoint::luaparamMappingChannelOut(propertiesCommon *item, uint8_t arg)
     }
     strcat(pwmModes, pModeString);
 
-#if defined(WMEXTENSION)
-    strcat(pwmModes, ";Disabled");
-#else
-    strcat(pwmModes, no1Option);
-#endif
+    strcat(pwmModes, WmRxParameters::DisabledOption);
 
 #if defined(PLATFORM_ESP32)
     appendSecondarySerialOptions(arg - 1, "Serial2", GPIO_PIN_SERIAL1_RX, GPIO_PIN_SERIAL1_TX, somSerial1RX, somSerial1TX);
@@ -471,21 +449,7 @@ void RXEndpoint::luaparamMappingChannelOut(propertiesCommon *item, uint8_t arg)
 #endif
 #endif
 
-#ifdef HAS_WM_MULTISWITCH
-#if !defined(HAS_SERIAL3)
-    strcat(pwmModes, no2Options);
-#endif
-    const int8_t pin = GPIO_PIN_PWM_OUTPUTS[arg - 1];
-    if (pin != UNDEF_PIN && !isPrimarySerialPin(pin))
-    {
-        strcat(pwmModes, arg <= WmMultiSwitch::Outputs ? ";MultiSwitch" : ";");
-        bool statusAvailable = pin != GPIO_PIN_BUTTON;
-        for (unsigned ch = 0; ch < GPIO_PIN_PWM_OUTPUTS_COUNT; ++ch)
-            if (ch != unsigned(arg - 1) && config.GetPwmChannel(ch)->getMode() == somMultiStatus)
-                statusAvailable = false;
-        if (statusAvailable) strcat(pwmModes, ";Switch Status");
-    }
-#endif
+    WmRxParameters::appendOutputModes(pwmModes, arg);
     
     // trim off trailing semicolons (assumes pwmModes has at least 1 non-semicolon)
     for (auto lastPos = strlen(pwmModes)-1; pwmModes[lastPos] == ';'; lastPos--)
@@ -691,13 +655,7 @@ void RXEndpoint::registerParameters()
         luaparamSetFailsafe(item, arg);
     });
   }
-#if defined(WMEXTENSION) && defined(WMESPNOW)
-  registerEspNowParameters();
-#endif
-#ifdef HAS_WM_MULTISWITCH
-  if (OPT_HAS_SERVO_OUTPUT)
-    registerMultiswitchParameters();
-#endif
+  registerWmParameters();
 
   if (isRadioEnabled())
   {

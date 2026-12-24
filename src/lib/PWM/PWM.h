@@ -1,4 +1,10 @@
+#pragma once
+
+#if defined(TARGET_NATIVE)
+#include "targets.h"
+#else
 #include <Arduino.h>
+#endif
 
 typedef int pwm_channel_t;
 
@@ -22,7 +28,7 @@ public:
      * @return the allocated PWM channel or -1 if a channel cannot be assigned
      */
     pwm_channel_t allocate(uint8_t pin, uint32_t frequency, pwm_polarity_t polarity = PWM_POLARITY_NORMAL);
-#if defined(PLATFORM_ESP32)
+#if defined(PLATFORM_ESP32) || defined(TARGET_NATIVE)
     pwm_channel_t allocateLedc(uint8_t pin, uint32_t frequency, pwm_polarity_t polarity);
 #endif
 

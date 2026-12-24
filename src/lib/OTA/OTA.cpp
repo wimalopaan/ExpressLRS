@@ -7,7 +7,8 @@
  */
 
 #include "OTA.h"
-#include <array>
+#include "OTAChannelCodec.h"
+#include "WmOta.h"
 #include <cassert>
 
 static_assert(sizeof(OTA_Packet4_s) == OTA4_PACKET_SIZE, "OTA4 packet struct is invalid!");
@@ -80,61 +81,15 @@ static inline uint8_t ICACHE_RAM_ATTR HybridWideNonceToSwitchIndex(uint8_t const
 // Current ChannelData generator function being used by TX
 PackChannelData_t OtaPackChannelData;
 #if defined(DEBUG_RCVR_LINKSTATS)
-static uint32_t packetCnt;
+uint32_t OtaDebugPacketCount;
 #endif
-
-/******** Decimate 11bit to 10bit functions ********/
-typedef uint32_t (*Decimate11to10_fn)(uint32_t ch11bit);
-
-static uint32_t ICACHE_RAM_ATTR Decimate11to10_Limit(uint32_t ch11bit)
-{
-    // Limit 10-bit result to the range CRSF_CHANNEL_VALUE_STD_MIN/MAX
-    return CRSF_to_UINT10(constrain(ch11bit, CRSF_CHANNEL_VALUE_STD_MIN, CRSF_CHANNEL_VALUE_STD_MAX));
-}
-
-static uint32_t ICACHE_RAM_ATTR Decimate11to10_Div2(uint32_t ch11bit)
-{
-    // Simple divide-by-2 to discard the bit
-    return ch11bit >> 1;
-}
-
-/***
- * @brief: Pack 4x 11-bit channel array into 4x 10 bit channel struct
- * @desc: Values are packed little-endianish such that bits A987654321 -> 87654321, 000000A9
- *        which is compatible with the 10-bit CRSF subset RC frame structure (0x17) in
- *        Betaflight, but depends on which decimate function is used if it is legacy or CRSFv3 10-bit
- *        destChannels4x10 must be zeroed before this call, the channels are ORed into it
- ***/
-static void ICACHE_RAM_ATTR PackUInt11ToChannels4x10(uint32_t const * const src, OTA_Channels_4x10 * const destChannels4x10, Decimate11to10_fn decimate)
-{
-    const unsigned DEST_PRECISION = 10; // number of bits for each dest, must be <SRC
-    uint8_t *dest = (uint8_t *)destChannels4x10;
-    *dest = 0;
-    unsigned destShift = 0;
-    for (unsigned ch=0; ch<4; ++ch)
-    {
-        // Convert to DEST_PRECISION value
-        unsigned chVal = decimate(src[ch]);
-
-        // Put the low bits in any remaining dest capacity
-        *dest++ |= chVal << destShift;
-
-        // Shift the high bits down and place them into the next dest byte
-        unsigned srcBitsLeft = DEST_PRECISION - 8 + destShift;
-        *dest = chVal >> (DEST_PRECISION - srcBitsLeft);
-        // Next dest should be shifted up by the bits consumed
-        // if destShift == 8 then everything should reset for another set
-        // but this code only expects to do the 4 channels -> 5 bytes evenly
-        destShift = srcBitsLeft;
-    }
-}
 
 static void ICACHE_RAM_ATTR PackChannelDataHybridCommon(OTA_Packet4_s * const ota4, const uint32_t *channelData)
 {
     ota4->type = PACKET_TYPE_RCDATA;
 #if defined(DEBUG_RCVR_LINKSTATS)
     // Incremental packet counter for verification on the RX side, 32 bits shoved into CH1-CH4
-    ota4->dbg_linkstats.packetNum = packetCnt++;
+    ota4->dbg_linkstats.packetNum = OtaDebugPacketCount++;
 #else
     // CRSF input is 11bit and OTA will carry only 10bit. Discard the Extended Limits (E.Limits)
     // range and use the full 10bits to carry only 998us - 2012us
@@ -236,59 +191,6 @@ void ICACHE_RAM_ATTR GenerateChannelDataHybridWide(OTA_Packet_s * const otaPktPt
     ota4->rc.switches = value;
 }
 
-#if defined(WMEXTENSION) && defined(WMCRSF_CHAN_EXT)
-static void ICACHE_RAM_ATTR GenerateChannelData8ch12ch_32(OTA_Packet8_s * const ota8, const uint32_t *channelData, bool const stubbornAck, uint8_t const g)
-{
-    // All channel data is 10 bit apart from AUX1 which is 1 bit
-    ota8->rc.packetType = PACKET_TYPE_RCDATA;
-    ota8->rc.stubbornAck = stubbornAck;
-    // uplinkPower has 8 items but only 3 bits, but 0 is 0 power which we never use, shift 1-8 -> 0-7
-    ota8->rc.uplinkPowerReduced = constrain(linkStats.uplink_TX_Power / 2, 1, 4) - 1;
-    const uint8_t group = (g & 0x03);
-    ota8->rc.chGroup = group;
-// send armed status to receiver
-#if defined(UNIT_TEST)
-    ota8->rc.isArmed = CRSF_to_BIT(channelData[4]);
-#else
-    ota8->rc.isArmed = isArmed;
-#endif
-#if defined(DEBUG_RCVR_LINKSTATS)
-    // Incremental packet counter for verification on the RX side, 32 bits shoved into CH1-CH4
-    ota8->dbg_linkstats.packetNum = packetCnt++;
-#else
-    uint8_t chSrcLow = 0;
-    uint8_t chSrcHigh = 0;
-    if (OtaSwitchModeCurrent == smHybridOr16ch)
-    {
-        switch(group) {
-        case 0:
-            chSrcLow = 0;
-            chSrcHigh = 16;
-            break;
-        case 1:
-            chSrcLow = 4;
-            chSrcHigh = 20;
-            break;
-        case 2:
-            chSrcLow = 8;
-            chSrcHigh = 24;
-            break;
-        case 3:
-            chSrcLow = 12;
-            chSrcHigh = 28;
-            break;
-        }
-    }
-    else
-    {
-        chSrcLow = 0;
-        chSrcHigh = (group > 0) ? 8 : 4;
-    }
-    PackUInt11ToChannels4x10(&channelData[chSrcLow], &ota8->rc.chLow, &Decimate11to10_Div2);
-    PackUInt11ToChannels4x10(&channelData[chSrcHigh], &ota8->rc.chHigh, &Decimate11to10_Div2);
-#endif
-}
-#else
 static void ICACHE_RAM_ATTR GenerateChannelData8ch12ch(OTA_Packet8_s * const ota8, const uint32_t *channelData, bool const stubbornAck, bool const isHighAux)
 {
     // All channel data is 10 bit apart from AUX1 which is 1 bit
@@ -305,7 +207,7 @@ static void ICACHE_RAM_ATTR GenerateChannelData8ch12ch(OTA_Packet8_s * const ota
     #endif
 #if defined(DEBUG_RCVR_LINKSTATS)
     // Incremental packet counter for verification on the RX side, 32 bits shoved into CH1-CH4
-    ota8->dbg_linkstats.packetNum = packetCnt++;
+    ota8->dbg_linkstats.packetNum = OtaDebugPacketCount++;
 #else
     // Sources:
     // 8ch always: low=0 high=4
@@ -338,34 +240,15 @@ static void ICACHE_RAM_ATTR GenerateChannelData8ch12ch(OTA_Packet8_s * const ota
     PackUInt11ToChannels4x10(&channelData[chSrcHigh], &ota8->rc.chHigh, &Decimate11to10_Div2);
 #endif
 }
-#endif
 
-#if defined(WMEXTENSION) && defined(WMCRSF_CHAN_EXT)
-static void ICACHE_RAM_ATTR GenerateChannelData8ch(OTA_Packet_s * const otaPktPtr, const uint32_t *channelData, bool const stubbornAck)
-{
-    GenerateChannelData8ch12ch_32((OTA_Packet8_s * const)otaPktPtr, channelData, stubbornAck, 0);
-}
-#else
 static void ICACHE_RAM_ATTR GenerateChannelData8ch(OTA_Packet_s * const otaPktPtr, const uint32_t *channelData, bool const stubbornAck)
 {
     GenerateChannelData8ch12ch((OTA_Packet8_s * const)otaPktPtr, channelData, stubbornAck, false);
 }
-#endif
 
-#if defined(WMEXTENSION) && defined(WMCRSF_CHAN_EXT)
-#if defined(UNIT_TEST)
-void OtaSetFullResNextChannelSet(bool) {}
-#endif
-static uint8_t FullResGroup = 0;
-static void ICACHE_RAM_ATTR GenerateChannelData12ch(OTA_Packet_s * const otaPktPtr, const uint32_t *channelData, bool const stubbornAck)
-{
-    GenerateChannelData8ch12ch_32((OTA_Packet8_s * const)otaPktPtr, channelData, stubbornAck, FullResGroup);
-    FullResGroup = (FullResGroup + 1) & 0x03;
-}
-#else
 static bool FullResIsHighAux;
 #if defined(UNIT_TEST)
-void OtaSetFullResNextChannelSet(bool next) { FullResIsHighAux = next; }
+void OtaSetFullResNextChannelSet(bool next) { WmOta::setFullResNextChannelSet(FullResIsHighAux, next); }
 #endif
 static void ICACHE_RAM_ATTR GenerateChannelData12ch(OTA_Packet_s * const otaPktPtr, const uint32_t *channelData, bool const stubbornAck)
 {
@@ -375,7 +258,6 @@ static void ICACHE_RAM_ATTR GenerateChannelData12ch(OTA_Packet_s * const otaPktP
     GenerateChannelData8ch12ch((OTA_Packet8_s * const)otaPktPtr, channelData, stubbornAck, FullResIsHighAux);
     FullResIsHighAux = !FullResIsHighAux;
 }
-#endif
 
 #endif
 
@@ -389,41 +271,7 @@ static bool OtaChannelDataComplete;
 #if defined(DEBUG_RCVR_LINKSTATS)
 // Sequential PacketID from the TX
 uint32_t debugRcvrLinkstatsPacketId;
-#else
-
-#if defined(WMEXTENSION) && defined(WMCRSF_CHAN_EXT)
-template<typename T>
-static void UnpackChannels4x10ToUInt11(OTA_Channels_4x10 const * const srcChannels4x10, T* const dest)
-#else
-static void UnpackChannels4x10ToUInt11(OTA_Channels_4x10 const * const srcChannels4x10, uint32_t * const dest)
 #endif
-{
-    uint8_t const * const payload = (uint8_t const * const)srcChannels4x10;
-    constexpr unsigned numOfChannels = 4;
-    constexpr unsigned srcBits = 10;
-    constexpr unsigned dstBits = 11;
-    constexpr unsigned inputChannelMask = (1 << srcBits) - 1;
-    constexpr unsigned precisionShift = dstBits - srcBits;
-
-    // code from BetaFlight rx/crsf.cpp / bitpacker_unpack
-    uint8_t bitsMerged = 0;
-    uint32_t readValue = 0;
-    unsigned readByteIndex = 0;
-    for (uint8_t n = 0; n < numOfChannels; n++)
-    {
-        while (bitsMerged < srcBits)
-        {
-            uint8_t readByte = payload[readByteIndex++];
-            readValue |= ((uint32_t) readByte) << bitsMerged;
-            bitsMerged += 8;
-        }
-        //printf("rv=%x(%x) bm=%u\n", readValue, (readValue & channelMask), bitsMerged);
-        dest[n] = (readValue & inputChannelMask) << precisionShift;
-        readValue >>= srcBits;
-        bitsMerged -= srcBits;
-    }
-}
-#endif /* !DEBUG_RCVR_LINKSTATS */
 
 static void ICACHE_RAM_ATTR UnpackChannelDataHybridCommon(OTA_Packet4_s const * const ota4, uint32_t *channelData)
 {
@@ -520,115 +368,6 @@ bool ICACHE_RAM_ATTR UnpackChannelDataHybridWide(OTA_Packet_s const * const otaP
 
     return stubbornAck;
 }
-#if defined(WMEXTENSION) && defined(WMCRSF_CHAN_EXT)
-// static uint32_t dbgCounter = 0;
-#if defined(WMFILTER32)
-struct ExpMean {
-    void operator=(const uint32_t in) {
-        input = in;
-        if (!primed) {
-            // start at the first received value instead of ramping from MID (e.g. throttle)
-            value = in;
-            primed = true;
-        }
-    }
-    bool isPrimed() const {
-        return primed;
-    }
-    uint32_t process() {
-        value = ((1000 - w) * value + w * input) / 1000;
-        return value;
-    }
-private:
-    bool primed = false;
-#if defined(WMFILTER32W)
-    uint32_t w = WMFILTER32W;
-#else
-    uint32_t w = 500;
-#endif
-    uint32_t input = CRSF_CHANNEL_VALUE_MID;
-    uint32_t value = CRSF_CHANNEL_VALUE_MID;
-};
-static std::array<ExpMean, 32> ch32Filters{};
-#endif
-
-bool ICACHE_RAM_ATTR UnpackChannelData8ch_32(OTA_Packet_s const * const otaPktPtr, uint32_t *channelData)
-{
-    // pdebug("U8ch32: %d");
-    OTA_Packet8_s const * const ota8 = (OTA_Packet8_s const * const)otaPktPtr;
-
-    isArmed = ota8->rc.isArmed;
-
-#if defined(DEBUG_RCVR_LINKSTATS)
-    debugRcvrLinkstatsPacketId = ota8->dbg_linkstats.packetNum;
-#else
-    uint8_t chDstLow = 0;
-    uint8_t chDstHigh = 0;
-    // DBGLN("%d : Up16 %d", millis(), ota8->rc.chGroup);
-    if (OtaSwitchModeCurrent == smHybridOr16ch)
-    {
-        // DBGLN("Up16 %d", ota8->rc.chGroup);
-        switch (ota8->rc.chGroup & 0x03){
-        case 0:
-            chDstLow = 0;
-            chDstHigh = 16;
-            break;
-        case 1:
-            chDstLow = 4;
-            chDstHigh = 20;
-            break;
-        case 2:
-            chDstLow = 8;
-            chDstHigh = 24;
-            break;
-        case 3:
-            chDstLow = 12;
-            chDstHigh = 28;
-            break;
-        }
-    }
-    else
-    {
-        DBGLN("Up8 %d", ota8->rc.chGroup);
-        chDstLow = 0;
-        chDstHigh = (ota8->rc.chGroup > 0) ? 8 : 4;
-#if !defined(WMFILTER32)
-        // For 8ch and 12ch mode, Arm status is placed in CH14/AUX10 just like non-fullres
-        channelData[13] = BIT_to_CRSF(isArmed);
-#endif
-    }
-#if defined(WMFILTER32)
-    UnpackChannels4x10ToUInt11(&ota8->rc.chLow, &ch32Filters[chDstLow]);
-    UnpackChannels4x10ToUInt11(&ota8->rc.chHigh, &ch32Filters[chDstHigh]);
-    for(uint8_t i = 0; i < ch32Filters.size(); ++i) {
-        // channels never received keep their value, like without the filter
-        if (ch32Filters[i].isPrimed()) {
-            channelData[i] = ch32Filters[i].process();
-        }
-    }
-    if (OtaSwitchModeCurrent != smHybridOr16ch)
-    {
-        // For 8ch and 12ch mode, Arm status is placed in CH14/AUX10 just like non-fullres (after filtering, unfiltered)
-        channelData[13] = BIT_to_CRSF(isArmed);
-    }
-#else
-      // Analog channels packed 10bit covering the entire CRSF extended range (i.e. not just 988-2012)
-      // ** Different than the 10bit encoding in Hybrid/Wide mode **
-    UnpackChannels4x10ToUInt11(&ota8->rc.chLow, &channelData[chDstLow]);
-    UnpackChannels4x10ToUInt11(&ota8->rc.chHigh, &channelData[chDstHigh]);
-#endif
-
-    // if (++dbgCounter == 10) {
-    //     dbgCounter = 0;
-    //     DBGLN("Up ch0:%d, ch16: %d", channelData[0], channelData[16]);
-    // }
-
-#endif
-    // Restore the uplink_TX_Power range 0-7 -> 1-8
-    linkStats.uplink_TX_Power = constrain(2 * (ota8->rc.uplinkPowerReduced + 1), 1, 8);
-    return ota8->rc.stubbornAck;
-}
-#else
 bool ICACHE_RAM_ATTR UnpackChannelData8ch(OTA_Packet_s const * const otaPktPtr, uint32_t *channelData)
 {
     pdebug("U8ch: %d");
@@ -676,7 +415,6 @@ bool ICACHE_RAM_ATTR UnpackChannelData8ch(OTA_Packet_s const * const otaPktPtr, 
     linkStats.uplink_TX_Power = constrain(ota8->rc.uplinkPower + 1, 1, 8);
     return ota8->rc.stubbornAck;
 }
-#endif
 
 void OtaResetChannelDataComplete()
 {
@@ -763,16 +501,12 @@ void OtaUpdateSerializers(OtaSwitchMode_e const switchMode, uint8_t packetSize)
 
         #if defined(TARGET_TX) || defined(UNIT_TEST)
         if (switchMode == smWideOr8ch)
-            OtaPackChannelData = &GenerateChannelData8ch;
+            OtaPackChannelData = WmOta::selectPack8(&GenerateChannelData8ch);
         else
-            OtaPackChannelData = &GenerateChannelData12ch;
+            OtaPackChannelData = WmOta::selectPackNext(&GenerateChannelData12ch);
         #endif
         #if defined(TARGET_RX) || defined(UNIT_TEST)
-#if defined(WMEXTENSION) && defined(WMCRSF_CHAN_EXT)
-        OtaUnpackChannelData = &UnpackChannelData8ch_32;
-#else
-        OtaUnpackChannelData = &UnpackChannelData8ch;
-#endif
+        OtaUnpackChannelData = WmOta::selectUnpack(&UnpackChannelData8ch);
         #endif
 
         switch (switchMode)

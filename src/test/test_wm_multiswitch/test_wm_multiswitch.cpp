@@ -7,6 +7,22 @@ using namespace WmMultiSwitch;
 void setUp() {}
 void tearDown() {}
 
+void wmRawHookPreservesRoutingAndOrder();
+void wmMessageHookHandlesSwitchesAndLeavesOtherCommandsAlone();
+void wmHookPreservesCommandCrcAndExtraChannels();
+void wmRgbPreservesStatusAndSwitchLedMapping();
+void wmRgbDisabledKeepsStandardLedBehavior();
+void wmServoOutputsPreservePinOwnershipAndUpdates();
+void wmServoWifiReleasesOnlyOwnedResources();
+void wmLegacyServoPreservesSwitchAndFailsafe();
+void standardServoKeepsInversionAndPulseWidth();
+void wmRxParameterModesPreserveIndicesAndPinRules();
+void wmRxParameterSerial3KeepsModeIndices();
+void wmRxParameterRegistrationKeepsOrderAndGating();
+void standardRxParametersKeepOriginalModes();
+void wmLegacyRxParametersKeepDisabledMode();
+void wmWebPreservesWifiSafetyAndPwmFeatures();
+
 static void addressingAndOwnership()
 {
     Settings cfg;
@@ -277,5 +293,20 @@ int main()
     RUN_TEST(edgeTxCommandCrcIsValidatedAndNotPassedToTheEngine);
     RUN_TEST(uartRequiresAnExactRcFrameLength);
     RUN_TEST(transportSelectionIgnoresInitialHoldBounceAndLongPress);
+    RUN_TEST(wmRawHookPreservesRoutingAndOrder);
+    RUN_TEST(wmMessageHookHandlesSwitchesAndLeavesOtherCommandsAlone);
+    RUN_TEST(wmHookPreservesCommandCrcAndExtraChannels);
+    RUN_TEST(wmRgbPreservesStatusAndSwitchLedMapping);
+    RUN_TEST(wmRgbDisabledKeepsStandardLedBehavior);
+    RUN_TEST(wmServoOutputsPreservePinOwnershipAndUpdates);
+    RUN_TEST(wmServoWifiReleasesOnlyOwnedResources);
+    RUN_TEST(wmLegacyServoPreservesSwitchAndFailsafe);
+    RUN_TEST(standardServoKeepsInversionAndPulseWidth);
+    RUN_TEST(wmRxParameterModesPreserveIndicesAndPinRules);
+    RUN_TEST(wmRxParameterSerial3KeepsModeIndices);
+    RUN_TEST(wmRxParameterRegistrationKeepsOrderAndGating);
+    RUN_TEST(standardRxParametersKeepOriginalModes);
+    RUN_TEST(wmLegacyRxParametersKeepDisabledMode);
+    RUN_TEST(wmWebPreservesWifiSafetyAndPwmFeatures);
     return UNITY_END();
 }

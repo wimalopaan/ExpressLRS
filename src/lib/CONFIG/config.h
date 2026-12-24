@@ -6,6 +6,10 @@
 #include "common.h"
 #include "OTA.h"
 
+#if defined(TARGET_TX) && defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
+#include "device.h"
+#endif
+
 #if defined(WMEXTENSION) && defined(WMESPNOW) && defined(TARGET_RX)
 #include "EspNowSettings.h"
 #endif
@@ -241,6 +245,10 @@ private:
     uint8_t     m_modelId;
 #if defined(PLATFORM_ESP32)
     nvs_handle  handle;
+#if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
+    void loadWmCalibration();
+    void commitWmCalibration();
+#endif
 #else
     ELRS_EEPROM m_eeprom;
     void UpgradeEepromV5ToV6();
@@ -435,6 +443,9 @@ public:
     void ReturnLoan();
 
 private:
+    void loadWmExtensions();
+    void resetWmExtensions(bool factoryReset);
+    bool upgradeWmV11(uint32_t version);
     void CheckUpdateFlashedUid(bool skipDescrimCheck);
     void UpgradeUid(uint8_t *onLoanUid, uint8_t *boundUid);
     void UpgradeEepromV4();
