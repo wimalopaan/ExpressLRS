@@ -15,6 +15,10 @@
 #include "rx-serial/SerialSBUS.h"
 #include "rx-serial/SerialSUMD.h"
 
+void test_wm_sumd3_cycle_and_switches();
+void test_wm_rx_channel_availability();
+void test_wm_rx_serial_frame_freshness();
+
 connectionState_e connectionState = disconnected;
 bool connectionHasModelMatch = false;
 bool teamraceHasModelMatch = true;
@@ -62,6 +66,7 @@ static struct
 #include "../../src/rx-serial/SerialIO.cpp"
 #include "../../src/rx-serial/SerialSBUS.cpp"
 #include "../../src/rx-serial/SerialSUMD.cpp"
+#include "../../src/rx-serial/WmSerial.cpp"
 #include "../../src/rx-serial/devSerialIO.cpp"
 #undef TARGET_RX
 #undef config
@@ -166,6 +171,20 @@ static void test_sumd_suppresses_stale_frame_available_after_resync()
     // Channel 6 (index 5) sits at bytes 13..14 in big-endian (us << 3).
     const uint16_t rawCh6 = (static_cast<uint16_t>(out.output[13]) << 8) | out.output[14];
     TEST_ASSERT_EQUAL_UINT16(CRSF_to_US(ChannelData[5]) << 3, rawCh6);
+}
+
+static void test_sumd_factory_uses_standard_protocol_without_wm()
+{
+    MockSerialStream out, in;
+    SerialIO *sumd = WmSerial::createSumd(out, in);
+    TEST_ASSERT_NOT_NULL(sumd);
+    setupConnectedDriver(sumd, PROTOCOL_SUMD);
+    crsfRCFrameAvailable();
+    TEST_ASSERT_EQUAL_INT(SUMD_CALLBACK_INTERVAL_MS, Serial0_device.timeout());
+    TEST_ASSERT_EQUAL_UINT32(SUMD_FRAME_16CH_LEN, out.output.size());
+    TEST_ASSERT_EQUAL_UINT8(0x01, out.output[1]);
+    delete sumd;
+    serialIO = nullptr;
 }
 
 static void test_sbus_suppresses_stale_frame_available_after_resync()
@@ -278,9 +297,13 @@ int main(int argc, char **argv)
     (void)argv;
     UNITY_BEGIN();
     RUN_TEST(test_sumd_suppresses_stale_frame_available_after_resync);
+    RUN_TEST(test_sumd_factory_uses_standard_protocol_without_wm);
     RUN_TEST(test_sbus_suppresses_stale_frame_available_after_resync);
     RUN_TEST(test_sbus_suppresses_stale_frame_missed_after_resync);
     RUN_TEST(test_sbus_failsafe_last_position_still_sends_when_disconnected);
     RUN_TEST(test_teamrace_state_unchanged_during_incomplete_resync);
+    RUN_TEST(test_wm_sumd3_cycle_and_switches);
+    RUN_TEST(test_wm_rx_channel_availability);
+    RUN_TEST(test_wm_rx_serial_frame_freshness);
     return UNITY_END();
 }

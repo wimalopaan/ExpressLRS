@@ -1,0 +1,54 @@
+#pragma once
+
+#include "OTA.h"
+#include "common.h"
+
+#if defined(WMEXTENSION) && defined(WMESPNOW) && defined(WMESPNOW_SLAVE)
+#include "RxRadioMode.h"
+#endif
+
+namespace WmRxChannels
+{
+#if defined(WMEXTENSION)
+static constexpr unsigned serialChannelCount = CRSF_NUM_CHANNELS + CRSF_EXTRA_CHANNELS;
+#else
+static constexpr unsigned serialChannelCount = CRSF_NUM_CHANNELS;
+#endif
+
+static inline bool channelInCurrentMode(uint8_t channel, const uint32_t *channelData)
+{
+#if defined(WMEXTENSION) && defined(WMESPNOW) && defined(WMESPNOW_SLAVE)
+    if (isEspNowSlaveMode())
+        return channelData[channel] != CRSF_CHANNEL_VALUE_UNSET;
+#else
+    (void)channelData;
+#endif
+    return OtaIsChannelInCurrentMode(channel);
+}
+
+static inline uint32_t appendExtendedChannels(uint32_t channels, const uint32_t *channelData)
+{
+#if defined(WMEXTENSION) && defined(WMCRSF_CHAN_EXT)
+    if (OtaIsFullRes && OtaSwitchModeCurrent == smHybridOr16ch)
+    {
+        for (uint8_t ch = CRSF_NUM_CHANNELS; ch < CRSF_NUM_CHANNELS + CRSF_EXTRA_CHANNELS; ++ch)
+        {
+            if (channelData[ch] != CRSF_CHANNEL_VALUE_UNSET)
+                channels |= 1U << ch;
+        }
+    }
+#else
+    (void)channelData;
+#endif
+    return channels;
+}
+
+static inline bool ICACHE_RAM_ATTR serialFrameStale(const uint32_t *channelData)
+{
+#if defined(WMEXTENSION) && defined(WMESPNOW) && defined(WMESPNOW_SLAVE)
+    if (isEspNowSlaveMode())
+        return !connectionHasModelMatch;
+#endif
+    return !OtaIsChannelDataComplete(channelData);
+}
+}

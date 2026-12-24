@@ -10,11 +10,9 @@
 #include "device.h"
 #include "devWIFI.h"
 #include "SecondarySerial.h"
+#include "../wm_rx_channels.h"
 #if defined(WMEXTENSION) && defined(WMMULTISWITCH) && defined(PLATFORM_ESP32)
 #include "devServoOutput.h"
-#include "RxRadioMode.h"
-#endif
-#if defined(WMEXTENSION) && defined(WMESPNOW) && defined(WMESPNOW_SLAVE)
 #include "RxRadioMode.h"
 #endif
 
@@ -283,18 +281,12 @@ static bool confirmFrameAvailable(devserial_ctx_t *ctx)
     return retVal;
 }
 
-#if defined(WMEXTENSION)
-static constexpr unsigned serialChannelCount = CRSF_NUM_CHANNELS + CRSF_EXTRA_CHANNELS;
-#else
-static constexpr unsigned serialChannelCount = CRSF_NUM_CHANNELS;
-#endif
-
 static void copyChannelData(uint32_t *localChannelData)
 {
     // Copy the current ChannelData to a local buffer as we don't know how many accesses
     // there will be to each channel slot in the array, and the global buffer may be updated
     // in-between access to each channel slot.
-    for (unsigned i = 0; i < serialChannelCount; i++)
+    for (unsigned i = 0; i < WmRxChannels::serialChannelCount; i++)
     {
         const uint32_t crsfVal = ChannelData[i];
         localChannelData[i] = (crsfVal == CRSF_CHANNEL_VALUE_UNSET) ? CRSF_CHANNEL_VALUE_EXT_MIN : crsfVal;
@@ -319,11 +311,7 @@ static int sendRCData(devserial_ctx_t *ctx, uint32_t *localChannelData, bool loc
     // The flags are only set while ChannelData is complete. If it is incomplete now, it
     // was reset after they were set (re-sync or switch mode change), so they refer to
     // channel values that no longer exist.
-    const bool stale =
-#if defined(WMEXTENSION) && defined(WMESPNOW) && defined(WMESPNOW_SLAVE)
-        isEspNowSlaveMode() ? !connectionHasModelMatch :
-#endif
-        !OtaIsChannelDataComplete(ChannelData);
+    const bool stale = WmRxChannels::serialFrameStale(ChannelData);
     if (lockFlags)
     {
         copyChannelData(localChannelData);
@@ -360,7 +348,7 @@ void sendImmediateRC()
         return;
     }
 
-    WORD_ALIGNED_ATTR uint32_t localChannelData[serialChannelCount];
+    WORD_ALIGNED_ATTR uint32_t localChannelData[WmRxChannels::serialChannelCount];
     copyChannelData(localChannelData);
 
     for (auto &ctx : serialCtx)
@@ -401,7 +389,7 @@ static int timeout(devserial_ctx_t *ctx)
         return DURATION_NEVER;
     }
 
-    WORD_ALIGNED_ATTR uint32_t localChannelData[serialChannelCount];
+    WORD_ALIGNED_ATTR uint32_t localChannelData[WmRxChannels::serialChannelCount];
     return sendRCData(ctx, localChannelData, true);
 }
 

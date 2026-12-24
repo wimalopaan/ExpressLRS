@@ -20,6 +20,7 @@
 
 #include <OTA.h>
 
+#if !defined(WMEXTENSION) || !defined(WMCRSF_CHAN_EXT)
 class MockEndpoint : public CRSFEndpoint
 {
 public:
@@ -28,7 +29,11 @@ public:
 };
 CRSFEndpoint *crsfEndpoint = new MockEndpoint();
 
-uint32_t ChannelData[CRSF_NUM_CHANNELS];      // Current state of channels, CRSF format
+#if defined(WMEXTENSION)
+uint32_t ChannelData[CRSF_NUM_CHANNELS + CRSF_EXTRA_CHANNELS];
+#else
+uint32_t ChannelData[CRSF_NUM_CHANNELS];
+#endif
 
 static void resetTestChannelData()
 {
@@ -197,7 +202,7 @@ void test_decodingHybrid8(uint8_t forceSwitch, uint8_t switchval)
     uint8_t TXdataBuffer[OTA4_PACKET_SIZE] = {0};
     OTA_Packet_s * const otaPktPtr = (OTA_Packet_s *)TXdataBuffer;
     uint32_t ChannelsIn[16];
-    TEST_ASSERT_EQUAL(sizeof(ChannelData), sizeof(ChannelsIn));
+    TEST_ASSERT_GREATER_OR_EQUAL(sizeof(ChannelsIn), sizeof(ChannelData));
 
     // Define the input data
     // 4 channels of 11-bit analog data
@@ -226,7 +231,7 @@ void test_decodingHybrid8(uint8_t forceSwitch, uint8_t switchval)
         OtaSetHybrid8NextSwitchIndex(forceSwitch-1);
 
     // Save the channels since they go into the same place
-    memcpy(ChannelsIn, ChannelData, sizeof(ChannelData));
+    memcpy(ChannelsIn, ChannelData, sizeof(ChannelsIn));
     // use the encoding method to pack it into TXdataBuffer
     OtaUpdateSerializers(smHybridOr16ch, OTA4_PACKET_SIZE);
     OtaPackChannelData(otaPktPtr, ChannelData, false);
@@ -394,7 +399,7 @@ void test_encodingHybridWide(uint8_t nonce)
     uint8_t TXdataBuffer[OTA4_PACKET_SIZE] = {0};
     OTA_Packet_s * const otaPktPtr = (OTA_Packet_s *)TXdataBuffer;
     uint32_t ChannelsIn[16];
-    TEST_ASSERT_EQUAL(sizeof(ChannelData), sizeof(ChannelsIn));
+    TEST_ASSERT_GREATER_OR_EQUAL(sizeof(ChannelsIn), sizeof(ChannelData));
 
     // Define the input data
     // 4 channels of 11-bit analog data
@@ -415,7 +420,7 @@ void test_encodingHybridWide(uint8_t nonce)
     linkStats.uplink_TX_Power = 3; // 100mW
 
     // Save the channels since they go into the same place
-    memcpy(ChannelsIn, ChannelData, sizeof(ChannelData));
+    memcpy(ChannelsIn, ChannelData, sizeof(ChannelsIn));
     // encode it
     OtaUpdateSerializers(smWideOr8ch, OTA4_PACKET_SIZE);
     OtaNonce = nonce;
@@ -464,7 +469,7 @@ void test_decodingHybridWide(uint8_t nonce, uint8_t forceSwitch, uint16_t forceV
     uint8_t TXdataBuffer[OTA4_PACKET_SIZE] = {0};
     OTA_Packet_s * const otaPktPtr = (OTA_Packet_s *)TXdataBuffer;
     uint32_t ChannelsIn[16];
-    TEST_ASSERT_EQUAL(sizeof(ChannelData), sizeof(ChannelsIn));
+    TEST_ASSERT_GREATER_OR_EQUAL(sizeof(ChannelsIn), sizeof(ChannelData));
 
     // Define the input data
     // 4 channels of 11-bit analog data
@@ -488,7 +493,7 @@ void test_decodingHybridWide(uint8_t nonce, uint8_t forceSwitch, uint16_t forceV
     linkStats.uplink_TX_Power = 3; // 100mW
 
     // Save the channels since they go into the same place
-    memcpy(ChannelsIn, ChannelData, sizeof(ChannelData));
+    memcpy(ChannelsIn, ChannelData, sizeof(ChannelsIn));
     // encode it
     OtaUpdateSerializers(smWideOr8ch, OTA4_PACKET_SIZE);
     OtaNonce = nonce;
@@ -551,7 +556,7 @@ void test_encodingFullresPowerLevels()
     uint8_t TXdataBuffer[OTA8_PACKET_SIZE] = {0};
     OTA_Packet_s * const otaPktPtr = (OTA_Packet_s *)TXdataBuffer;
     uint32_t ChannelsIn[16];
-    TEST_ASSERT_EQUAL(sizeof(ChannelData), sizeof(ChannelsIn));
+    TEST_ASSERT_GREATER_OR_EQUAL(sizeof(ChannelsIn), sizeof(ChannelData));
 
     OtaUpdateSerializers(smWideOr8ch, OTA8_PACKET_SIZE);
 
@@ -576,13 +581,13 @@ void test_encodingFullres8ch()
     uint8_t TXdataBuffer[OTA8_PACKET_SIZE] = {0};
     OTA_Packet_s * const otaPktPtr = (OTA_Packet_s *)TXdataBuffer;
     uint32_t ChannelsIn[16];
-    TEST_ASSERT_EQUAL(sizeof(ChannelData), sizeof(ChannelsIn));
+    TEST_ASSERT_GREATER_OR_EQUAL(sizeof(ChannelsIn), sizeof(ChannelData));
 
     fullres_fillChannelData();
     linkStats.uplink_TX_Power = PWR_250mW;
 
     // Save the channels since they go into the same place
-    memcpy(ChannelsIn, ChannelData, sizeof(ChannelData));
+    memcpy(ChannelsIn, ChannelData, sizeof(ChannelsIn));
     OtaUpdateSerializers(smWideOr8ch, OTA8_PACKET_SIZE);
     OtaPackChannelData(otaPktPtr, ChannelData, false);
 
@@ -615,12 +620,12 @@ void test_encodingFullres16ch()
     uint8_t TXdataBuffer[OTA8_PACKET_SIZE] = {0};
     OTA_Packet_s * const otaPktPtr = (OTA_Packet_s *)TXdataBuffer;
     uint32_t ChannelsIn[16];
-    TEST_ASSERT_EQUAL(sizeof(ChannelData), sizeof(ChannelsIn));
+    TEST_ASSERT_GREATER_OR_EQUAL(sizeof(ChannelsIn), sizeof(ChannelData));
 
     fullres_fillChannelData();
 
     // Save the channels since they go into the same place
-    memcpy(ChannelsIn, ChannelData, sizeof(ChannelData));
+    memcpy(ChannelsIn, ChannelData, sizeof(ChannelsIn));
     OtaUpdateSerializers(smHybridOr16ch, OTA8_PACKET_SIZE);
     OtaSetFullResNextChannelSet(false);
 
@@ -667,12 +672,12 @@ void test_encodingFullres12ch()
     uint8_t TXdataBuffer[OTA8_PACKET_SIZE] = {0};
     OTA_Packet_s * const otaPktPtr = (OTA_Packet_s *)TXdataBuffer;
     uint32_t ChannelsIn[16];
-    TEST_ASSERT_EQUAL(sizeof(ChannelData), sizeof(ChannelsIn));
+    TEST_ASSERT_GREATER_OR_EQUAL(sizeof(ChannelsIn), sizeof(ChannelData));
 
     fullres_fillChannelData();
 
     // Save the channels since they go into the same place
-    memcpy(ChannelsIn, ChannelData, sizeof(ChannelData));
+    memcpy(ChannelsIn, ChannelData, sizeof(ChannelsIn));
     OtaUpdateSerializers(sm12ch, OTA8_PACKET_SIZE);
     OtaSetFullResNextChannelSet(false);
 
@@ -719,12 +724,12 @@ void test_decodingFullres16chLow()
     uint8_t TXdataBuffer[OTA8_PACKET_SIZE] = {0};
     OTA_Packet_s * const otaPktPtr = (OTA_Packet_s *)TXdataBuffer;
     uint32_t ChannelsIn[16];
-    TEST_ASSERT_EQUAL(sizeof(ChannelData), sizeof(ChannelsIn));
+    TEST_ASSERT_GREATER_OR_EQUAL(sizeof(ChannelsIn), sizeof(ChannelData));
 
     fullres_fillChannelData();
 
     // Save the channels since they go into the same place
-    memcpy(ChannelsIn, ChannelData, sizeof(ChannelData));
+    memcpy(ChannelsIn, ChannelData, sizeof(ChannelsIn));
     OtaUpdateSerializers(smHybridOr16ch, OTA8_PACKET_SIZE);
     OtaSetFullResNextChannelSet(false);
 
@@ -792,6 +797,14 @@ void test_unpackAirportData_full_countBeyondPayload()
 {
     test_unpackAirportCount(OTA8_PACKET_SIZE, ELRS8_DATA_DL_BYTES_PER_CALL, 31);
 }
+#else
+void test_wm_fullres_8ch();
+void test_wm_fullres_12ch();
+void test_wm_fullres_32ch_packets();
+void test_wm_fullres_filter();
+void test_wm_fullres_power_and_arm();
+void test_wm_hybrid_packets();
+#endif
 
 // Unity setup/teardown
 void setUp() {}
@@ -800,6 +813,14 @@ void tearDown() {}
 int main(int argc, char **argv)
 {
     UNITY_BEGIN();
+#if defined(WMEXTENSION) && defined(WMCRSF_CHAN_EXT)
+    RUN_TEST(test_wm_fullres_8ch);
+    RUN_TEST(test_wm_fullres_12ch);
+    RUN_TEST(test_wm_fullres_32ch_packets);
+    RUN_TEST(test_wm_fullres_filter);
+    RUN_TEST(test_wm_fullres_power_and_arm);
+    RUN_TEST(test_wm_hybrid_packets);
+#else
     RUN_TEST(test_crsf_endpoints);
     RUN_TEST(test_crsfToBit);
     RUN_TEST(test_bitToCrsf);
@@ -828,6 +849,7 @@ int main(int argc, char **argv)
 
     RUN_TEST(test_unpackAirportData_std_countBeyondPayload);
     RUN_TEST(test_unpackAirportData_full_countBeyondPayload);
+#endif
 
     UNITY_END();
 

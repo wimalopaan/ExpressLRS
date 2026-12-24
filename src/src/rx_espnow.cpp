@@ -10,6 +10,8 @@
 
 extern RxConfig config;
 
+EspNowConnector espNow;
+
 namespace
 {
 bool initializeDevice()

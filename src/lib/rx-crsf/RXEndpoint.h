@@ -2,11 +2,9 @@
 #define RX_ENDPOINT_H
 #include "RxTxEndpoint.h"
 
-#if defined(WMEXTENSION) && defined(TARGET_RX)
-#include "../../src/rx_wmextension.h"
-#endif
+#include "../../src/wm_rx_hooks.h"
 
-class RXEndpoint final : public RxTxEndpoint {
+class RXEndpoint final : public RxTxEndpoint, public WmRx::Commands {
 public:
     RXEndpoint();
     bool handleRaw(const CRSFConnector *connector, const crsf_header_t *message) override;
@@ -15,14 +13,12 @@ public:
     void registerParameters() override;
     void updateParameters() override;
 
-#if defined(WMEXTENSION) && defined(TARGET_RX)
-    const MultiSwitch& multiSwitch() const;
-    void registerCallback(void (*cb)(const MultiSwitch*));
-#endif
 private:
     void loadMappingChannelFields();
     void luaparamMappingChannelOut(propertiesCommon *item, uint8_t arg);
     void luaparamSetFailsafe(propertiesCommon *item, uint8_t arg);
+    void registerWmParameters();
+    void refreshWmParameters();
 #if defined(WMEXTENSION) && defined(WMESPNOW) && defined(TARGET_RX)
     void registerEspNowParameters();
     void refreshEspNowChannel();
@@ -31,9 +27,6 @@ private:
     void registerMultiswitchParameters();
 #endif
 
-#if defined(WMEXTENSION) && defined(TARGET_RX)
-    MultiSwitch msw;
-#endif
 };
 
 #endif //RX_ENDPOINT_H

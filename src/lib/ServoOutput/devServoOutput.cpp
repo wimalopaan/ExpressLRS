@@ -9,20 +9,13 @@
 #include "logging.h"
 #include "rxtx_intf.h"
 #include "RxRadioMode.h"
-#if defined(WMEXTENSION) && defined(WMMULTISWITCH)
-#include "WmMultiSwitchDevice.h"
-#endif
+#include "ServoOutputDrive.h"
+#include "WmServoOutputs.h"
+#include "../../src/wm_rx_channels.h"
 
 #if defined(PLATFORM_ESP32)
 #include <driver/periph_ctrl.h>
 #endif
-#if defined(WMEXTENSION) && !defined(HAS_WM_MULTISWITCH)
-#include "../../src/rx_wmextension.h"
-#include "RXEndpoint.h"
-static bool mswState[PWM_MAX_CHANNELS];
-extern RXEndpoint crsfReceiver;
-#endif
-
 static int8_t servoPins[PWM_MAX_CHANNELS];
 static pwm_channel_t pwmChannels[PWM_MAX_CHANNELS];
 static uint16_t pwmChannelValues[PWM_MAX_CHANNELS];
@@ -36,11 +29,7 @@ const uint8_t RMT_MAX_CHANNELS = 8;
 // true when the RX has a new channels packet
 static volatile bool newChannelsAvailable;
 static uint32_t lastUpdate;
-#ifdef HAS_WM_MULTISWITCH
-static uint8_t multiswitchPins;
-static uint8_t multiswitchPwmRequested;
-static int8_t multiswitchStatusPin = UNDEF_PIN;
-#endif
+static const WmServoOutputs::Context outputContext{servoPins, pwmChannels, pwmChannelValues, initialized, lastUpdate};
 // Absolute max failsafe time if no update is received, regardless of LQ
 static constexpr uint32_t FAILSAFE_ABS_TIMEOUT_MS = 1000U;
 static constexpr uint32_t DISCONNECTED_UPDATE_MS = 10;
@@ -52,27 +41,6 @@ static uint32_t activeInputChannels;
 static bool activeInputChannelsKnown = false;
 
 typedef void (*servoWrite_fn)(uint8_t ch, uint16_t us);
-
-// Values of the pwm_output_drive hardware option, one per PWM output
-enum eOutputDrive : uint8_t
-{
-    odDirect = 0,
-    odLowSide = 1,  // low-side N-channel MOSFET: flips a signal, but switches a load the right way round
-    odInverted = 2, // inverted in every mode, the pin is high while the output is off
-};
-
-static eOutputDrive outputDrive(uint8_t ch)
-{
-    if (ch < PWM_OUTPUT_DRIVE_COUNT)
-    {
-        const auto drive = PWM_OUTPUT_DRIVE[ch];
-        if (drive == odLowSide || drive == odInverted)
-        {
-            return (eOutputDrive)drive;
-        }
-    }
-    return odDirect;
-}
 
 void ICACHE_RAM_ATTR servoNewChannelsAvailable()
 {
@@ -145,16 +113,10 @@ static void servoWriteDshot(eServoOutputMode chMode, uint8_t ch, uint16_t us)
 #endif /* PLATFORM_ESP32 */
 }
 
-#if defined(WMEXTENSION) && !defined(HAS_WM_MULTISWITCH)
-static bool servoWriteFailsafe = false; // set while servosFailsafe() writes the outputs
-#endif
-
 static void servoWrite(uint8_t ch, uint16_t us)
 {
-#ifdef HAS_WM_MULTISWITCH
-    if (ch < WmMultiSwitch::Outputs && (multiswitchPins & (1U << ch)))
+    if (WmServoOutputs::ownsOutput(ch))
         return;
-#endif
     const rx_config_pwm_t *chConfig = config.GetPwmChannel(ch);
     const eServoOutputMode chMode = chConfig->getMode();
     if (chMode >= somSerial)
@@ -168,52 +130,13 @@ static void servoWrite(uint8_t ch, uint16_t us)
     {
         servoWriteDshot(chMode, ch, us);
     }
-#if defined(WMEXTENSION) && !defined(HAS_WM_MULTISWITCH)
-    else {
-        // in failsafe the failsafe value wins over the MultiSwitch state
-        const bool useMsw = !servoWriteFailsafe && crsfReceiver.multiSwitch().hasSwitchData();
-        const bool pwmChanged = (pwmChannelValues[ch] != us); 
-        const bool mswChanged = useMsw && (mswState[ch] != crsfReceiver.multiSwitch().state(ch));
-        const bool changed = pwmChanged || mswChanged;
-        if (servoPins[ch] != UNDEF_PIN && changed)
-        {
-            pwmChannelValues[ch] = us;
-            mswState[ch] = crsfReceiver.multiSwitch().state(ch);
-            if (chMode == somOnOff)
-            {
-                if (useMsw) {
-                    const bool swState = crsfReceiver.multiSwitch().state(ch);
-                    digitalWrite(servoPins[ch], swState);
-                }
-                else {
-                    digitalWrite(servoPins[ch], us > 1500);
-                    if (servoWriteFailsafe) {
-                        pwmChannelValues[ch] = UINT16_MAX; // force rewrite of the MultiSwitch state after failsafe
-                    }
-                }
-            }
-            else if (chMode == som10KHzDuty)
-            {
-                PWM.setDuty(pwmChannels[ch], constrain(us, 1000, 2000) - 1000);
-            }
-            else
-            {
-                PWM.setMicroseconds(pwmChannels[ch], us / (chConfig->val.narrow + 1));
-            }
-        }
-    }
-    #else
-    else if (servoPins[ch] != UNDEF_PIN && pwmChannelValues[ch] != us)
+    else if (!WmServoOutputs::writeLegacy(outputContext, ch, us, *chConfig) &&
+             servoPins[ch] != UNDEF_PIN && pwmChannelValues[ch] != us)
     {
         pwmChannelValues[ch] = us;
         if (chMode == somOnOff)
         {
-            const bool on = us > 1500;
-#if defined(WMEXTENSION)
-            digitalWrite(servoPins[ch], on);
-#else
-            digitalWrite(servoPins[ch], outputDrive(ch) == odInverted ? !on : on);
-#endif
+            WmServoOutputs::writeOnOff(ch, servoPins[ch], us > 1500);
         }
         else if (chMode == som10KHzDuty)
         {
@@ -221,14 +144,9 @@ static void servoWrite(uint8_t ch, uint16_t us)
         }
         else
         {
-#if defined(WMEXTENSION)
-            PWM.setMicroseconds(pwmChannels[ch], us / (chConfig->val.narrow + 1));
-#else
-            PWM.setMicroseconds(pwmChannels[ch], us);
-#endif
+            WmServoOutputs::writePulse(pwmChannels[ch], us, *chConfig);
         }
     }
-    #endif
 }
 
 static uint32_t inputChannelsInCurrentMode()
@@ -236,28 +154,12 @@ static uint32_t inputChannelsInCurrentMode()
     uint32_t channels = 0;
     for (uint8_t ch = 0; ch < CRSF_NUM_CHANNELS; ++ch)
     {
-        if (
-#if defined(WMEXTENSION) && defined(WMESPNOW) && defined(WMESPNOW_SLAVE)
-            isEspNowSlaveMode() ? ChannelData[ch] != CRSF_CHANNEL_VALUE_UNSET :
-#endif
-            OtaIsChannelInCurrentMode(ch))
+        if (WmRxChannels::channelInCurrentMode(ch, ChannelData))
         {
             channels |= 1U << ch;
         }
     }
-#if defined(WMEXTENSION) && defined(WMCRSF_CHAN_EXT)
-    if (OtaIsFullRes && OtaSwitchModeCurrent == smHybridOr16ch)
-    {
-        for (uint8_t ch = CRSF_NUM_CHANNELS; ch < CRSF_NUM_CHANNELS + CRSF_EXTRA_CHANNELS; ++ch)
-        {
-            if (ChannelData[ch] != CRSF_CHANNEL_VALUE_UNSET)
-            {
-                channels |= 1U << ch;
-            }
-        }
-    }
-#endif
-    return channels;
+    return WmRxChannels::appendExtendedChannels(channels, ChannelData);
 }
 
 /**
@@ -293,9 +195,7 @@ static uint32_t activeChannels()
 
 static void servosFailsafe()
 {
-#if defined(WMEXTENSION) && !defined(HAS_WM_MULTISWITCH)
-    servoWriteFailsafe = true;
-#endif
+    WmServoOutputs::setFailsafe(true);
     const uint32_t channels = activeChannels();
 
     for (int ch = 0 ; ch < GPIO_PIN_PWM_OUTPUTS_COUNT ; ++ch)
@@ -324,9 +224,7 @@ static void servosFailsafe()
             // do nothing
         }
     }
-#if defined(WMEXTENSION) && !defined(HAS_WM_MULTISWITCH)
-    servoWriteFailsafe = false;
-#endif
+    WmServoOutputs::setFailsafe(false);
 }
 
 static void servosEnterFailsafe()
@@ -380,10 +278,8 @@ static void servoUsToFailsafeConfig(uint8_t ch, uint16_t us)
 {
     rx_config_pwm_t newPwmCh;
     newPwmCh.raw = config.GetPwmChannel(ch)->raw;
-#ifdef HAS_WM_MULTISWITCH
-    if (newPwmCh.getMode() == somMultiSwitch || newPwmCh.getMode() == somMultiStatus)
+    if (WmServoOutputs::isSwitchMode(newPwmCh.getMode()))
         return;
-#endif
     newPwmCh.val.failsafe = constrain(us, US_CHANNEL_VALUE_MIN, US_CHANNEL_VALUE_MAX) - US_CHANNEL_VALUE_MIN;
     //DBGLN("FSCH(%u) us=%u", ch, us);
     config.SetPwmChannelRaw(ch, newPwmCh.raw);
@@ -394,118 +290,15 @@ void servoCurrentToFailsafeConfig()
     servoCalcAllChannels(&servoUsToFailsafeConfig);
 }
 
-#ifdef HAS_WM_MULTISWITCH
-static bool availableMultiswitchPin(int8_t pin)
-{
-    return pin != UNDEF_PIN && !isPrimarySerialPin(pin);
-}
-
 void servoIdleMultiswitchPins(int selectionLed)
 {
-    for (unsigned ch = 0; ch < WmMultiSwitch::Outputs && ch < GPIO_PIN_PWM_OUTPUTS_COUNT; ++ch)
-    {
-        const auto pin = GPIO_PIN_PWM_OUTPUTS[ch];
-        if (config.GetPwmChannel(ch)->getMode() == somMultiSwitch && availableMultiswitchPin(pin) &&
-            pin != GPIO_PIN_BUTTON && pin != selectionLed)
-        {
-            pinMode(pin, OUTPUT);
-            digitalWrite(pin, outputDrive(ch) == odInverted);
-        }
-    }
-}
-
-static void stopMultiswitchPin(unsigned ch)
-{
-    const auto pin = servoPins[ch];
-    if (pwmChannels[ch] != -1)
-    {
-        PWM.setDuty(pwmChannels[ch], 0);
-        PWM.release(pwmChannels[ch]);
-        pwmChannels[ch] = -1;
-    }
-    if (pin != UNDEF_PIN)
-        digitalWrite(pin, outputDrive(ch) == odInverted);
-    multiswitchPwmRequested &= ~(1U << ch);
-    pwmChannelValues[ch] = UINT16_MAX;
+    WmServoOutputs::idlePins(selectionLed);
 }
 
 void servoReleaseChangedMultiswitchPins()
 {
-    for (unsigned ch = 0; ch < WmMultiSwitch::Outputs; ++ch)
-    {
-        if ((multiswitchPins & (1U << ch)) && servoPins[ch] != UNDEF_PIN &&
-            config.GetPwmChannel(ch)->getMode() != somMultiSwitch)
-        {
-            if (initialized || servoPins[ch] != GPIO_PIN_BUTTON)
-                stopMultiswitchPin(ch);
-            servoPins[ch] = UNDEF_PIN;
-        }
-    }
+    WmServoOutputs::releaseChangedPins(outputContext);
 }
-
-static void updateMultiswitch(uint32_t now)
-{
-    const bool wired = isMultiswitchUartMode();
-    if ((!initialized && !wired) || (!multiswitchPins && multiswitchStatusPin == UNDEF_PIN)) return;
-    servoReleaseChangedMultiswitchPins();
-    uint8_t enabled = 0;
-    for (unsigned ch = 0; ch < WmMultiSwitch::Outputs; ++ch)
-        if ((multiswitchPins & (1U << ch)) && servoPins[ch] != UNDEF_PIN)
-            enabled |= 1U << ch;
-    int8_t statusPin = multiswitchStatusPin;
-    if (statusPin != UNDEF_PIN)
-    {
-        bool configured = false;
-        for (unsigned ch = 0; ch < GPIO_PIN_PWM_OUTPUTS_COUNT; ++ch)
-            if (GPIO_PIN_PWM_OUTPUTS[ch] == statusPin && config.GetPwmChannel(ch)->getMode() == somMultiStatus)
-                configured = true;
-        if (!configured) statusPin = UNDEF_PIN;
-    }
-    const bool valid = wired ? connectionState < MODE_STATES && WmMultiSwitch::uartConnected(now) :
-        connectionState == connected && connectionHasModelMatch && teamraceHasModelMatch &&
-        getLq() != 0 && lastUpdate && now - lastUpdate <= FAILSAFE_ABS_TIMEOUT_MS;
-    static bool wiredStarted = false;
-    if (wired && !wiredStarted)
-    {
-        if (!valid)
-        {
-            WmMultiSwitch::update(now, false, 0, -1);
-            return;
-        }
-        wiredStarted = true;
-    }
-    WmMultiSwitch::update(now, valid, enabled, statusPin);
-    const auto &duties = WmMultiSwitch::duties();
-    for (unsigned ch = 0; ch < WmMultiSwitch::Outputs; ++ch)
-    {
-        const unsigned bit = 1U << ch;
-        if (!(enabled & bit)) continue;
-        const auto pin = servoPins[ch];
-        const bool inverted = outputDrive(ch) == odInverted;
-        if (WmMultiSwitch::usesPwm(ch))
-        {
-            if (!(multiswitchPwmRequested & bit))
-            {
-                if (!valid) continue;
-                multiswitchPwmRequested |= bit;
-                digitalWrite(pin, inverted);
-                pwmChannels[ch] = PWM.allocateLedc(pin, 10000U, inverted ? PWM_POLARITY_INVERTED : PWM_POLARITY_NORMAL);
-                if (pwmChannels[ch] == -1)
-                    ERRLN("No PWM channel for multiswitch output %u", ch + 1);
-                pwmChannelValues[ch] = UINT16_MAX;
-            }
-            if (pwmChannels[ch] != -1 && pwmChannelValues[ch] != duties[ch])
-                PWM.setDuty(pwmChannels[ch], duties[ch] * 10U);
-        }
-        else
-        {
-            if (multiswitchPwmRequested & bit) stopMultiswitchPin(ch);
-            if (pwmChannelValues[ch] != duties[ch]) digitalWrite(pin, (duties[ch] != 0) != inverted);
-        }
-        pwmChannelValues[ch] = duties[ch];
-    }
-}
-#endif
 
 static void servosUpdate(unsigned long now)
 {
@@ -559,53 +352,32 @@ static bool initialize()
 #endif
         // Mark servo pins that are being used for serial (or other purposes) as disconnected
         auto mode = config.GetPwmChannel(ch)->getMode();
-#ifdef HAS_WM_MULTISWITCH
-        if (mode == somMultiSwitch)
+        if (!WmServoOutputs::configurePin(ch, pin, mode))
         {
-            if (availableMultiswitchPin(pin) && ch < WmMultiSwitch::Outputs &&
-                (!isMultiswitchUartMode() || pin != GPIO_PIN_BUTTON))
-                multiswitchPins |= 1U << ch;
-            else
+            if (mode >= somSerial)
+            {
                 pin = UNDEF_PIN;
-        }
-        else if (mode == somMultiStatus)
-        {
-            if (pin != UNDEF_PIN && pin != GPIO_PIN_BUTTON && !isPrimarySerialPin(pin) && multiswitchStatusPin == UNDEF_PIN)
-            {
-                multiswitchStatusPin = pin;
-                pinMode(pin, INPUT_PULLUP);
             }
-            pin = UNDEF_PIN;
-        }
-        else if (isMultiswitchUartMode())
-        {
-            pin = UNDEF_PIN;
-        }
-        else
-#endif
-        if (mode >= somSerial)
-        {
-            pin = UNDEF_PIN;
-        }
 #if defined(PLATFORM_ESP32)
-        else if (mode == somDShot || mode == somDShot3D)
-        {
-            if (rmtCH < RMT_MAX_CHANNELS)
+            else if (mode == somDShot || mode == somDShot3D)
             {
-                auto gpio = (gpio_num_t)pin;
-                auto rmtChannel = (rmt_channel_t)rmtCH;
-                DBGLN("Initializing DShot: gpio: %u, ch: %d, rmtChannel: %u", gpio, ch, rmtChannel);
-                if (pin != GPIO_PIN_BUTTON) // the button keeps its pin until outputs are allocated on connect
+                if (rmtCH < RMT_MAX_CHANNELS)
                 {
-                    pinMode(pin, OUTPUT);
-                    digitalWrite(pin, outputDrive(ch) == odInverted ? HIGH : LOW);
+                    auto gpio = (gpio_num_t)pin;
+                    auto rmtChannel = (rmt_channel_t)rmtCH;
+                    DBGLN("Initializing DShot: gpio: %u, ch: %d, rmtChannel: %u", gpio, ch, rmtChannel);
+                    if (pin != GPIO_PIN_BUTTON) // the button keeps its pin until outputs are allocated on connect
+                    {
+                        pinMode(pin, OUTPUT);
+                        digitalWrite(pin, outputDrive(ch) == odInverted ? HIGH : LOW);
+                    }
+                    dshotInstances[ch] = new DShotRMT(gpio, rmtChannel, outputDrive(ch) != odDirect); // Initialize the DShotRMT instance
+                    rmtCH++;
                 }
-                dshotInstances[ch] = new DShotRMT(gpio, rmtChannel, outputDrive(ch) != odDirect); // Initialize the DShotRMT instance
-                rmtCH++;
+                pin = UNDEF_PIN;
             }
-            pin = UNDEF_PIN;
-        }
 #endif
+        }
         servoPins[ch] = pin;
         // Initialize all servos to off ASAP, except a pin shared with the button, which
         // stays a button input until outputs are allocated on connect
@@ -624,9 +396,7 @@ static bool initialize()
             digitalWrite(pin, outputDrive(ch) == odInverted ? HIGH : LOW);
         }
     }
-#ifdef HAS_WM_MULTISWITCH
-    if (multiswitchPins) WmMultiSwitch::enableCommands();
-#endif
+    WmServoOutputs::initializationComplete();
     return true;
 }
 
@@ -637,11 +407,7 @@ static int event()
         servosEnterFailsafe();
         for (int ch = 0; ch < GPIO_PIN_PWM_OUTPUTS_COUNT; ++ch)
         {
-#ifdef HAS_WM_MULTISWITCH
-            if (ch < WmMultiSwitch::Outputs && (multiswitchPins & (1U << ch)) &&
-                servoPins[ch] != UNDEF_PIN && (initialized || servoPins[ch] != GPIO_PIN_BUTTON))
-                stopMultiswitchPin(ch);
-#endif
+            WmServoOutputs::releaseWifiPin(ch, outputContext);
             if (pwmChannels[ch] != -1)
             {
                 PWM.release(pwmChannels[ch]);
@@ -658,9 +424,7 @@ static int event()
         }
         return DURATION_NEVER;
     }
-#ifdef HAS_WM_MULTISWITCH
-    if (isMultiswitchUartMode()) return DISCONNECTED_UPDATE_MS;
-#endif
+    if (WmServoOutputs::uartMode()) return DISCONNECTED_UPDATE_MS;
     if (connectionState != connected)
     {
         servosEnterFailsafe();
@@ -673,11 +437,8 @@ static int event()
         for (int ch = 0; ch < GPIO_PIN_PWM_OUTPUTS_COUNT; ++ch)
         {
             const rx_config_pwm_t *chConfig = config.GetPwmChannel(ch);
-#ifdef HAS_WM_MULTISWITCH
-            if (chConfig->getMode() == somMultiStatus ||
-                (ch < WmMultiSwitch::Outputs && (multiswitchPins & (1U << ch)) && servoPins[ch] == UNDEF_PIN))
+            if (WmServoOutputs::skipConnectedInitialization(ch, chConfig->getMode(), outputContext))
                 continue;
-#endif
             // A pin shared with the button was left as a button input until now, take it over
             const int8_t pin = GPIO_PIN_PWM_OUTPUTS[ch];
             if (pin != UNDEF_PIN && pin == GPIO_PIN_BUTTON
@@ -720,9 +481,7 @@ static int timeout()
 {
     const auto now = millis();
     servosUpdate(now);
-#ifdef HAS_WM_MULTISWITCH
-    updateMultiswitch(now);
-#endif
+    WmServoOutputs::update(now, outputContext, FAILSAFE_ABS_TIMEOUT_MS);
     // When disconnected, return a timeout to feed the ISR watchdog for the PWM signals
     return connectionState == disconnected ? DISCONNECTED_UPDATE_MS : DURATION_IMMEDIATELY;
 }

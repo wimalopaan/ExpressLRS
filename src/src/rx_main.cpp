@@ -19,7 +19,7 @@
 #include "rx-serial/SerialNOOP.h"
 #include "rx-serial/SerialCRSF.h"
 #include "rx-serial/SerialSBUS.h"
-#include "rx-serial/SerialSUMD.h"
+#include "rx-serial/WmSerial.h"
 #include "rx-serial/SerialAirPort.h"
 #include "rx-serial/SerialHoTT_TLM.h"
 #include "rx-serial/SerialScorpion_TLM.h"
@@ -33,9 +33,7 @@
 #if defined(WMEXTENSION) && defined(WMESCAPE32) && defined(PLATFORM_ESP32)
 # include "rx-serial/SerialESCape32.h"
 #endif
-#if defined(WMEXTENSION) && defined(WMESPNOW) && defined(TARGET_RX)
-#include "rx_espnow.h"
-#endif
+#include "wm_rx_lifecycle.h"
 #include "RxRadioMode.h"
 #if defined(WMEXTENSION) && defined(WMMULTISWITCH)
 #include "WmMultiSwitchDevice.h"
@@ -91,9 +89,7 @@
 ///////////////////
 
 device_affinity_t ui_devices[] = {
-#if defined(WMEXTENSION) && defined(WMESPNOW) && defined(TARGET_RX)
-  {&ESPNOW_device, 1},
-#endif
+  WM_RX_DEVICE_ENTRIES
   {&Serial0_device, 1},
 #if defined(PLATFORM_ESP32)
   {&Serial1_device, 1},
@@ -128,9 +124,6 @@ RxConfig config;
 CRSFRouter crsfRouter;
 RXEndpoint crsfReceiver;
 RXOTAConnector otaConnector;
-#if defined(WMEXTENSION) && defined(WMESPNOW) && defined(TARGET_RX)
-EspNowConnector espNow;
-#endif
 
 bool crsfBatterySensorDetected = false;
 bool crsfBaroSensorDetected = false;
@@ -1540,11 +1533,7 @@ static void setupSerial()
     }
     else if (sumdSerialOutput)
     {
-#if defined(WMEXTENSION)
-        serialIO = new SerialSUMD3(SERIAL_PROTOCOL_TX, SERIAL_PROTOCOL_RX);
-#else 
-        serialIO = new SerialSUMD(SERIAL_PROTOCOL_TX, SERIAL_PROTOCOL_RX);
-#endif
+        serialIO = WmSerial::createSumd(SERIAL_PROTOCOL_TX, SERIAL_PROTOCOL_RX);
     }
     else if (mavlinkSerialOutput)
     {
@@ -1610,22 +1599,8 @@ static void setupConfigAndPocCheck()
     eeprom.Begin();
     config.SetStorageProvider(&eeprom); // Pass pointer to the Config class for access to storage
     config.Load();
-#if defined(WMEXTENSION) && defined(WMESPNOW)
-    if (config.GetEspNowSettings().name[0])
-        options_SetEspNowDeviceName(config.GetEspNowSettings().name);
-#endif
-#if defined(HAS_WM_MULTISWITCH) && defined(WMESPNOW) && defined(WMESPNOW_SLAVE)
-    config.SelectMultiswitchTransport();
-    if (isMultiswitchUartMode())
-    {
-#if defined(DEBUG_LOG)
-        static NullStream silent;
-        BackpackOrLogStrm = &silent;
-#endif
-        webserverPreventAutoStart = true;
+    if (WmRx::configLoaded(config))
         return;
-    }
-#endif
 
     // If bound, track number of plug/unplug cycles to go to binding mode in eeprom
     if (config.GetIsBound() && config.GetPowerOnCounter() < 3)
@@ -2051,14 +2026,7 @@ static void updateSwitchMode()
 
 static void CheckConfigChangePending()
 {
-#if defined(WMEXTENSION) && defined(WMESPNOW)
-    if (!InBindingMode && connectionState < NO_CONFIG_SAVE_STATES)
-        config.CommitEspNow();
-#endif
-#if defined(WMEXTENSION) && defined(WMMULTISWITCH) && defined(PLATFORM_ESP32)
-    if (!InBindingMode && connectionState < NO_CONFIG_SAVE_STATES)
-        config.CommitMultiswitch();
-#endif
+    WmRx::commitPending(config);
     if (!isRadioEnabled())
     {
         if (config.IsModified() && connectionState < NO_CONFIG_SAVE_STATES)
@@ -2110,9 +2078,7 @@ void resetConfigAndReboot()
 void setup()
 {
     bool hardwareReady = options_init();
-#if defined(WMEXTENSION) && defined(WMESPNOW) && defined(TARGET_RX)
-    hardwareReady = hardwareReady && EspNowConnector::selectRadioMode();
-#endif
+    hardwareReady = hardwareReady && WmRx::selectRadioMode();
     if (!hardwareReady)
     {
         // In the failure case we set the logging to the null logger so nothing crashes
@@ -2156,10 +2122,7 @@ void setup()
         crsfRouter.addEndpoint(&crsfReceiver);
         if (isRadioEnabled())
             crsfRouter.addConnector(&otaConnector);
-#if defined(WMEXTENSION) && defined(TARGET_RX) && defined(WMESPNOW)
-        if (EspNowConnector::enabled())
-            crsfRouter.addConnector(&espNow);
-#endif
+        WmRx::registerConnectors(crsfRouter);
         setupSerial();
 #if defined(PLATFORM_ESP32)
         if (!isMultiswitchUartMode())

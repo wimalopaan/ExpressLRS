@@ -14,9 +14,7 @@ extern device_t ServoOut_device;
 void servoNewChannelsAvailable();
 // Copy the current output values to the config's failsafe values
 void servoCurrentToFailsafeConfig();
-#if defined(WMEXTENSION) && defined(WMMULTISWITCH) && defined(PLATFORM_ESP32)
 void servoReleaseChangedMultiswitchPins();
 void servoIdleMultiswitchPins(int selectionLed);
-#endif
 
 #endif

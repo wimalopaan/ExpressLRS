@@ -6,6 +6,7 @@
 #include "FIFO.h"
 #include "helpers.h"
 #include "logging.h"
+#include "WmTxRelay.h"
 
 #if defined(PLATFORM_ESP32)
 #include <hal/uart_ll.h>
@@ -121,19 +122,8 @@ void CRSFHandset::forwardMessage(const crsf_header_t *message)
             return;
         }
 #if defined(WMEXTENSION) && defined(TARGET_TX) && defined(WMRELAY)
-        // the router passes the same message to all connectors, so map the addresses on a copy
         uint8_t mapped[CRSF_MAX_PACKET_LEN];
-        if (m_address_mapper && message->type >= CRSF_FRAMETYPE_DEVICE_PING) {
-            memcpy(mapped, message, size);
-            auto* const ext = (crsf_ext_header_t *)mapped;
-            if (ext->type == CRSF_FRAMETYPE_DEVICE_INFO) {
-                DBGLN("forward map: dev info from: %u, to %u", ext->orig_addr, ext->dest_addr);
-            }
-            ext->dest_addr = m_address_mapper->mapOutgoingAddress(ext->dest_addr);
-            ext->orig_addr = m_address_mapper->mapOutgoingAddress(ext->orig_addr);
-            mapped[size - 1] = crsfRouter.crsf_crc.calc((uint8_t *)&ext->type, size - 3);
-            message = (const crsf_header_t *)mapped;
-        }
+        message = WmTxRelay::mapOutgoing(message, size, mapped, m_address_mapper, crsfRouter.crsf_crc);
 #endif
         SerialOutFIFO.lock();
         if (SerialOutFIFO.ensure(size + 1))
@@ -229,17 +219,7 @@ bool CRSFHandset::ProcessPacket()
     }
 
 #if defined(WMEXTENSION) && defined(TARGET_TX) && defined(WMRELAY)
-    if (inBuffer[2] >= CRSF_FRAMETYPE_DEVICE_PING) {
-        DBGLN("got ext package");
-        if (m_address_mapper) {
-            auto *ext = (crsf_ext_header_t *)&inBuffer;
-            ext->dest_addr = m_address_mapper->mapIncomingAddress(ext->dest_addr);
-            ext->orig_addr = m_address_mapper->mapIncomingAddress(ext->orig_addr);
-            
-            uint8_t totalLen = inBuffer[1] + CRSF_FRAME_NOT_COUNTED_BYTES;
-            inBuffer[totalLen - 1] = crsfRouter.crsf_crc.calc(&inBuffer[2], totalLen - 3);                
-        }
-    }
+    WmTxRelay::mapIncoming(inBuffer, m_address_mapper, crsfRouter.crsf_crc);
 #endif
     
     crsfRouter.processMessage(this, (crsf_header_t *)&inBuffer);

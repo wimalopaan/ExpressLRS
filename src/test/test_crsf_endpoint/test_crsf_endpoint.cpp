@@ -583,6 +583,13 @@ void test_Parameter_Write_WithoutCallbackIsIgnored()
     TEST_ASSERT_EQUAL_INT(0, writeCount);
 }
 
+void wmTxRelayMapsCopiesAndPreservesCrc();
+void wmTxChannelsPreserveArmingOverridesAndAnalogOwnership();
+void wmTxCalibrationKeepsBlobAndDirtyGating();
+void wmTxAnalogPreservesSamplingAndCalibration();
+void wmTxAnalogMenuKeepsOrderAndCallbacks();
+void wmTxChannelsWithoutAnalogKeepAllChannels();
+
 // --- Test Runner ---
 int main()
 {
@@ -614,5 +621,11 @@ int main()
     RUN_TEST(test_Parameter_Write_Command);
     RUN_TEST(test_Parameter_Write_Hidden_DecodesLikeVisible);
     RUN_TEST(test_Parameter_Write_WithoutCallbackIsIgnored);
+    RUN_TEST(wmTxRelayMapsCopiesAndPreservesCrc);
+    RUN_TEST(wmTxChannelsPreserveArmingOverridesAndAnalogOwnership);
+    RUN_TEST(wmTxCalibrationKeepsBlobAndDirtyGating);
+    RUN_TEST(wmTxAnalogPreservesSamplingAndCalibration);
+    RUN_TEST(wmTxAnalogMenuKeepsOrderAndCallbacks);
+    RUN_TEST(wmTxChannelsWithoutAnalogKeepAllChannels);
     return UNITY_END();
 }
