@@ -22,6 +22,8 @@ void test_wm_rx_serial_frame_freshness();
 void test_wm_rx_bridge_rf_priority_is_latched_until_reboot();
 void test_wm_rx_bridge_model_timeout_and_new_session();
 void test_wm_rx_bridge_extended_channels_and_origins_expire();
+void test_wm_rx_bridge_led_tracks_pairing_model_rc_and_priority();
+void test_wm_rx_bridge_gpio_status_and_transitions();
 
 connectionState_e connectionState = disconnected;
 bool connectionHasModelMatch = false;
@@ -312,5 +314,7 @@ int main(int argc, char **argv)
     RUN_TEST(test_wm_rx_bridge_rf_priority_is_latched_until_reboot);
     RUN_TEST(test_wm_rx_bridge_model_timeout_and_new_session);
     RUN_TEST(test_wm_rx_bridge_extended_channels_and_origins_expire);
+    RUN_TEST(test_wm_rx_bridge_led_tracks_pairing_model_rc_and_priority);
+    RUN_TEST(test_wm_rx_bridge_gpio_status_and_transitions);
     return UNITY_END();
 }

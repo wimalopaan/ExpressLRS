@@ -26,8 +26,9 @@ the defaults below.
 | `WMESCAPE32` | On | ESCape32 protocol and firmware updates through the web interface on ESP32 receivers.
 | `WMESCAPE32_USE_SIMULTANEOUSLY` | Off | Experimental simultaneous ESCape32 operation on both additional UARTs, where available.
 | `WMMULTISWITCH` | Off | Integrated Multiswitch for local outputs on ESP32 receivers.
-| `WMESPNOW` | Off | ESP-NOW bridge on an ExpressLRS receiver (master).
+| `WMESPNOW` | Off | Enable ESP-NOW on an RX master, TX master or bridge.
 | `WMESPNOW_SLAVE` | Off | Slave-capable receiver build; requires `WMESPNOW`. With `WMMULTISWITCH`, hardware without an external RF configuration can also use direct CRSF UART.
+| `WMESPNOW_BRIDGE` | Off | With `WMESPNOW`: USB/ESP-NOW control bridge on a TX target without RF pins.
 | `WMESPNOW_TELEMETRY_BROADCAST` | Off | The master also forwards ordinary CRSF telemetry to the slaves.
 | `WMRELAY` | Off | TX-side CRSF address translation for a separately wired ELRS repeater.
 | `WMRXTX_ANALOG` | Off | Receiver hardware running TX firmware: local inputs, calibration, and an optional voltage gauge.
@@ -123,17 +124,39 @@ the base name to at most 10 UTF-8 bytes if needed, without splitting a character
 
 == ESP-NOW: an additional wireless link from the receiver
 
-image::images/esp-now-topology.svg[The handset connects to the master over ELRS. The master connects to up to four slaves over ESP-NOW.]
+See the link:ESP-NOW-Protokoll.adoc[ESP-NOW protocol documentation] (German)
+for the current packet format and roles.
 
-[cols="2,2,4",options="header"]
-|===
-| Role | Flags in addition to `WMEXTENSION` | Hardware layout
+image::images/esp-now-topology.svg[The handset connects to the master over ELRS. The master connects to up to three RX slaves over ESP-NOW.]
 
-| Master | `WMESPNOW` | Regular ELRS receiver with working RF hardware.
-| Slave | `WMESPNOW`, `WMESPNOW_SLAVE` | Board without external RF: omit every RF pin listed below or set it to `-1`.
-| Switchable Multiswitch | `WMESPNOW`, `WMESPNOW_SLAVE`, `WMMULTISWITCH` | Without external RF: ESP-NOW (default) or direct CRSF UART.
-| Normal ELRS receiver with a slave build | Same flags as the slave, optionally with `WMMULTISWITCH` | A complete RF layout starts as a regular over-the-air (OTA) receiver, *not* an ESP-NOW master.
+`WMEXTENSION` is required in addition to the options in the table. The role
+options `WMESPNOW`, `WMESPNOW_SLAVE`, `WMESPNOW_BRIDGE` and `WMRXTX_ANALOG`
+are enabled only when listed in the respective row. Each device needs a
+build for its role.
+
+[cols="2,2,4,5",options="header"]
 |===
+| Target / device | RF layout | Additional options | Result
+| RX | complete | `WMESPNOW` | RX master for up to three RX slaves and one bridge.
+| RX | no RF pins | `WMESPNOW`, `WMESPNOW_SLAVE` | RX slave; searches for an RX master.
+| RX | complete | `WMESPNOW`, `WMESPNOW_SLAVE` | Normal OTA receiver, not an ESP-NOW master.
+| TX | complete | `WMESPNOW` | TX master for a bridge; serial CRSF has priority.
+| TX | complete | `WMESPNOW`, `WMESPNOW_BRIDGE` | Also a TX master; the complete RF layout selects TX rather than bridge.
+| TX, ESP32 RX-as-TX | complete | `WMRXTX_ANALOG` | Local analog inputs, without ESP-NOW.
+| TX, ESP32 RX-as-TX | complete | `WMESPNOW`, `WMRXTX_ANALOG` | TX master with startup selection between bridge channels and local analog inputs.
+| TX, USB bridge | no RF pins | `WMESPNOW`, `WMESPNOW_BRIDGE` | Control slave; searches for a TX or RX master.
+|===
+
+`WMESPNOW_SLAVE` requires `WMESPNOW` on an RX target, and `WMESPNOW_BRIDGE`
+requires it on a TX target. A TX with `WMESPNOW` and no RF layout is invalid
+without `WMESPNOW_BRIDGE`. With `WMMULTISWITCH`, a suitable RX slave can also
+use direct CRSF UART.
+
+On an ESP32 RX-as-TX with `WMESPNOW` and `WMRXTX_ANALOG`, normal TX operation
+outside AirPort waits three seconds at startup for a registered bridge and a
+valid base RC frame. If both arrive, wireless is selected; otherwise Wi-Fi is
+stopped and analog is selected. The choice remains fixed until reboot; a
+later bridge loss does not automatically switch to analog.
 
 A slave build selects its mode at startup based on `hardware.json`. If *all*
 RF pin assignments are absent, ESP-NOW is the default. A complete RF layout
@@ -189,12 +212,12 @@ channels are not treated as valid maximum values. The slave enters failsafe
 after 100 ms without fresh RC data. Extended CRSF frames travel in both
 directions. Ordinary telemetry from the master to the slaves requires
 `WMESPNOW_TELEMETRY_BROADCAST` on the master; the return direction is unchanged.
-The master assigns CRSF aliases `0xD0`–`0xD3` on discovery. These are slot
+The master assigns CRSF aliases `0xD0`–`0xD2` on discovery. These are slot
 addresses, not permanent device IDs. The slave's local receiver address is
 still `0xEC`. The binding UID identifies the group; it is neither authentication
-nor encryption. The master and slaves must use the same ESP-NOW protocol
-(v5 here). If a send acknowledgement is lost, extended frames can arrive more
-than once.
+nor encryption. Master, slaves and bridge must use the current ESP-NOW
+protocol V6; earlier V6 discovery formats are also incompatible. If a send
+acknowledgement is lost, extended frames can arrive more than once.
 
 == Multiswitch: switching and lighting on the receiver
 
@@ -344,8 +367,8 @@ For CRSF UART, this firmware uses fixed GPIOs: GPIO20 (RX) and GPIO21 (TX).
 Cross TX and RX, connect ground, and use 3.3 V logic. The linked board guide
 describes the other pins and the strapping pin precautions.
 
-With an ESP-NOW-capable version of the standalone firmware, the board can
-instead be a slave to an ELRS ESP-NOW master. Set `MULTISWITCH_BIND_PHRASE`
+Only a standalone firmware version compatible with ESP-NOW protocol V6 can
+act as a slave to an ELRS ESP-NOW master. Set `MULTISWITCH_BIND_PHRASE`
 to the master's binding phrase when building with ESP-IDF. This firmware can
 also switch between UART and ESP-NOW at startup via BOOT (GPIO9). For new
 installations, use the combined ELRS build above if preferred.

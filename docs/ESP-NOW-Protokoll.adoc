@@ -10,34 +10,52 @@ hier beschriebene V6-Format. V1 bis V5 und das frühere TX-Profil V1 werden
 nicht unterstützt. Auch ältere V6-Firmware ohne die hier beschriebenen
 Discovery-Flags ist nicht kompatibel.
 
-*Status:* Funkverhalten, End-to-End-Kommunikation und Failsafe sind noch
-nicht auf Hardware geprüft. Bis dahin nicht im Flug verwenden.
-
 == Teilnehmer und Konfiguration
 
 Der ESP-NOW-Master steuert Discovery und Polling; die Rolle sagt nichts über
 die Richtung der RC-Daten aus.
 
-[options="header"]
+Die Tabelle zeigt minimale Kombinationen. Zusätzlich ist immer `WMEXTENSION`
+erforderlich. Die vier in der Tabelle aufgeführten Rollenoptionen
+`WMESPNOW`, `WMESPNOW_SLAVE`, `WMESPNOW_BRIDGE` und `WMRXTX_ANALOG`
+sind jeweils nur gesetzt, wenn sie in der Zeile stehen.
+
+[cols="2,2,4,5",options="header"]
 |===
-| Gerät | ESP-NOW-Rolle | Build-Optionen
-| RX-Master mit HF | Master für RX-Slaves und eine optionale Bridge | `WMEXTENSION`, `WMESPNOW`
-| TX-Modul | Master ausschließlich für eine Bridge | `WMEXTENSION`, `WMESPNOW`
-| USB-Bridge, TX-Target ohne HF-Pins | Control-Slave | `WMEXTENSION`, `WMESPNOW`, `WMESPNOW_BRIDGE`
-| RX-Slave ohne HF-Pins | Receiver-Slave | `WMEXTENSION`, `WMESPNOW`, `WMESPNOW_SLAVE`
+| Target / Gerät | HF-Layout | Zusätzliche Optionen | Ergebnis
+| RX | vollständig | `WMESPNOW` | RX-Master für bis zu drei RX-Slaves und eine Bridge.
+| RX | keine HF-Pins | `WMESPNOW`, `WMESPNOW_SLAVE` | RX-Slave; sucht einen RX-Master.
+| RX | vollständig | `WMESPNOW`, `WMESPNOW_SLAVE` | Normaler OTA-Empfänger, kein ESP-NOW-Master.
+| TX | vollständig | `WMESPNOW` | TX-Master für eine Bridge; serielles CRSF hat Vorrang.
+| TX | vollständig | `WMESPNOW`, `WMESPNOW_BRIDGE` | Ebenfalls TX-Master; das vollständige HF-Layout wählt TX statt Bridge.
+| TX, ESP32 RX-as-TX | vollständig | `WMRXTX_ANALOG` | Lokale Analogeingänge, ohne ESP-NOW.
+| TX, ESP32 RX-as-TX | vollständig | `WMESPNOW`, `WMRXTX_ANALOG` | TX-Master mit Startwahl zwischen Bridge-Kanälen und lokalen Analogeingängen.
+| TX, USB-Bridge | keine HF-Pins | `WMESPNOW`, `WMESPNOW_BRIDGE` | Control-Slave; sucht einen TX- oder RX-Master.
 |===
 
-Die Optionen werden als `-D`-Build-Flags angegeben. Alle Teilnehmer einer
+Die Optionen werden als `-D`-Build-Flags angegeben und für jedes Gerät passend
+zu dessen Target gebaut. `WMESPNOW_SLAVE` setzt `WMESPNOW` auf einem RX-Target,
+`WMESPNOW_BRIDGE` setzt es auf einem TX-Target voraus. Für die Bridge ist
+`WMRXTX_ANALOG` nicht erforderlich. Beim TX mit `WMESPNOW` ist ein fehlendes
+HF-Layout ohne Bridge-Flag ungültig. Bei der ESP-NOW-Rollenwahl sind auch
+teilweise Belegungen ohne vollständige primäre HF-Pins sowie eine
+unvollständige zweite Funkbelegung ungültig.
+
+Beim ESP32 RX-as-TX mit `WMESPNOW` und `WMRXTX_ANALOG` wartet der normale
+TX-Betrieb außerhalb von AirPort beim Start drei Sekunden auf die Anmeldung
+einer Bridge *und* einen gültigen Basis-RC-Frame. Trifft beides ein, wird
+Wireless gewählt; sonst wird Wi-Fi abgeschaltet und Analog gewählt. Die
+Wahl bleibt bis zum Neustart bestehen; nach späterem Bridge-Verlust wird
+nicht automatisch auf Analog umgeschaltet.
+
+Alle Teilnehmer einer
 Gruppe benötigen dieselbe sechs Byte lange UID, normalerweise durch dieselbe
 Binding Phrase. Die Bridge sucht automatisch nach einem verfügbaren TX- oder
 RX-Master. Gibt es mehrere geeignete Master, ist keine feste Priorität
 garantiert. Nach Verbindungsverlust sucht sie erneut.
 
 Ein RX-Master hat drei Receiver-Slots `0..2` und einen Control-Slot `3`. Ein
-TX-Master nimmt nur den Control-Slot an. `0xff` bedeutet „kein Slot“. Ein
-mit `WMESPNOW_SLAVE` gebauter RX mit vollständig konfigurierten HF-Pins
-verwendet OTA statt der ESP-NOW-Slave-Rolle; unvollständige
-HF-Pinkonfigurationen sind ungültig.
+TX-Master nimmt nur den Control-Slot an. `0xff` bedeutet „kein Slot“.
 
 Für erweiterte Kanäle wird zusätzlich `WMCRSF_CHAN_EXT` auf den beteiligten
 Geräten benötigt. `WMMULTISWITCH` ist unabhängig davon optional und auf

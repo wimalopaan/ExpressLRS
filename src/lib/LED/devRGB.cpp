@@ -10,6 +10,9 @@
 #include "WmTxBridgeLed.h"
 #include "WmTxEspNow.h"
 #endif
+#elif defined(TARGET_RX) && defined(WMEXTENSION) && defined(WMESPNOW) && !defined(WMESPNOW_SLAVE)
+#include "WmRxBridgeLed.h"
+#include "../../src/wm_rx_output.h"
 #endif
 
 #include "crsf_protocol.h"
@@ -420,6 +423,21 @@ static int timeout()
     {
         blinkyColor.h = 10;
         return flashLED(blinkyColor, 192, 0, LEDSEQ_BINDING, sizeof(LEDSEQ_BINDING));
+    }
+#endif
+#if defined(TARGET_RX) && defined(WMEXTENSION) && defined(WMESPNOW) && !defined(WMESPNOW_SLAVE)
+    const auto bridge = WmRxBridgeLed::select(connectionState == disconnected, InBindingMode, wifiModeActive,
+                                               WmRxOutput::controlPaired(), WmRxOutput::bridgeActive());
+    if (bridge == WmRxBridgeLed::State::Active)
+    {
+        WmRgb::updateSwitchLeds(statusLEDs, statusLEDcount, static_cast<WmRgb::PixelWriter>(&WS281BsetLED));
+        WS281BsetLED(0x00c000);
+        return WmRgb::connectedUpdateInterval(NORMAL_UPDATE_INTERVAL);
+    }
+    if (bridge == WmRxBridgeLed::State::Waiting)
+    {
+        WS281BsetLED(WmRxBridgeLed::ledOn(bridge, millis()) ? 0xc06000 : 0);
+        return NORMAL_UPDATE_INTERVAL;
     }
 #endif
     switch (wifiModeActive && connectionState < FAILURE_STATES ? wifiUpdate : connectionState)

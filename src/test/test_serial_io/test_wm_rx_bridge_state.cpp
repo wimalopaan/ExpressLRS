@@ -1,4 +1,5 @@
 #include "unity.h"
+#include "../../lib/LED/WmRxBridgeLed.h"
 #include "../../src/wm_rx_bridge_state.h"
 
 void test_wm_rx_bridge_rf_priority_is_latched_until_reboot()
@@ -67,4 +68,51 @@ void test_wm_rx_bridge_extended_channels_and_origins_expire()
     state.setPeer(true, 13);
     TEST_ASSERT_FALSE(state.ownsOrigin(0xea));
     TEST_ASSERT_FALSE(state.extraFresh(51));
+}
+
+void test_wm_rx_bridge_led_tracks_pairing_model_rc_and_priority()
+{
+    using WmRxBridgeLed::State;
+    WmRxBridgeState bridge;
+    uint32_t channels[WmRxBridgeState::ChannelCount]{};
+    const auto display = [&](uint32_t now, bool disconnected, bool binding, bool wifi) {
+        return WmRxBridgeLed::select(disconnected, binding, wifi, bridge.acceptsControl(disconnected),
+                                     bridge.active(now, 7, disconnected));
+    };
+
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(State::Normal), static_cast<int>(display(0, true, false, false)));
+    bridge.setPeer(true, 1);
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(State::Waiting), static_cast<int>(display(1, true, false, false)));
+    bridge.setChannels(channels, false, 2);
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(State::Waiting), static_cast<int>(display(3, true, false, false)));
+    bridge.setModel(7);
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(State::Waiting), static_cast<int>(display(4, true, false, false)));
+    bridge.setChannels(channels, false, 5);
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(State::Active), static_cast<int>(display(6, true, false, false)));
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(State::Normal), static_cast<int>(display(6, false, false, false)));
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(State::Normal), static_cast<int>(display(6, true, true, false)));
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(State::Normal), static_cast<int>(display(6, true, false, true)));
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(State::Waiting), static_cast<int>(display(100005, true, false, false)));
+    bridge.setModel(8);
+    bridge.setChannels(channels, false, 100006);
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(State::Waiting), static_cast<int>(display(100007, true, false, false)));
+    bridge.setPeer(false, 2);
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(State::Normal), static_cast<int>(display(100008, true, false, false)));
+    bridge.setPeer(true, 3);
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(State::Waiting), static_cast<int>(display(100009, true, false, false)));
+    bridge.rfTentative();
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(State::Normal), static_cast<int>(display(100010, true, false, false)));
+    bridge.rfLost();
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(State::Waiting), static_cast<int>(display(100011, true, false, false)));
+    bridge.rfConnected();
+    bridge.rfLost();
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(State::Normal), static_cast<int>(display(100012, true, false, false)));
+
+    TEST_ASSERT_TRUE(WmRxBridgeLed::ledOn(State::Waiting, 0));
+    TEST_ASSERT_TRUE(WmRxBridgeLed::ledOn(State::Waiting, 99));
+    TEST_ASSERT_FALSE(WmRxBridgeLed::ledOn(State::Waiting, 100));
+    TEST_ASSERT_FALSE(WmRxBridgeLed::ledOn(State::Waiting, 999));
+    TEST_ASSERT_TRUE(WmRxBridgeLed::ledOn(State::Waiting, 1000));
+    TEST_ASSERT_TRUE(WmRxBridgeLed::ledOn(State::Active, 500));
+    TEST_ASSERT_FALSE(WmRxBridgeLed::ledOn(State::Normal, 0));
 }

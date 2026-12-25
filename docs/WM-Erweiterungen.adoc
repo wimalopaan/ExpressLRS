@@ -27,8 +27,9 @@ Stand dieser Vorgaben; eigene Build-Flags können davon abweichen.
 | `WMESCAPE32` | Ein | ESCape32-Protokoll und Web-Firmware-Update auf ESP32-Empfängern.
 | `WMESCAPE32_USE_SIMULTANEOUSLY` | Aus | Experimenteller gleichzeitiger ESCape32-Betrieb auf beiden zusätzlichen UARTs, sofern vorhanden.
 | `WMMULTISWITCH` | Aus | Integrierter MultiSwitch für lokale Ausgänge auf ESP32-Empfängern.
-| `WMESPNOW` | Aus | ESP-NOW-Brücke auf einem ExpressLRS-Empfänger (Master).
+| `WMESPNOW` | Aus | ESP-NOW auf RX- oder TX-Master beziehungsweise Bridge aktivieren.
 | `WMESPNOW_SLAVE` | Aus | Slave-fähiger Empfänger-Build; benötigt `WMESPNOW`. Zusammen mit `WMMULTISWITCH` ist auf HF-freier Hardware auch direktes CRSF-UART wählbar.
+| `WMESPNOW_BRIDGE` | Aus | Mit `WMESPNOW`: USB/ESP-NOW-Control-Bridge auf einem TX-Target ohne HF-Pins.
 | `WMESPNOW_TELEMETRY_BROADCAST` | Aus | Master leitet zusätzlich gewöhnliche CRSF-Telemetrie an Slaves weiter.
 | `WMRELAY` | Aus | CRSF-Adressumsetzung für einen separat verdrahteten ELRS-Repeater auf der TX-Seite.
 | `WMRXTX_ANALOG` | Aus | RX-Hardware mit TX-Firmware: lokale Eingänge, Kalibrierung und optionale Spannungsanzeige.
@@ -132,17 +133,37 @@ ohne ein Zeichen zu teilen.
 Details zum aktuellen Paketformat und zu den Rollen stehen in der
 link:ESP-NOW-Protokoll.adoc[ESP-NOW-Protokollbeschreibung].
 
-image::images/esp-now-topologie.svg[Handsender per ELRS-Funk zum Master und von dort per ESP-NOW zu bis zu vier Slaves]
+image::images/esp-now-topologie.svg[Handsender per ELRS-Funk zum Master und von dort per ESP-NOW zu bis zu drei RX-Slaves]
 
-[cols="2,2,4",options="header"]
-|===
-| Aufgabe | Flags zusätzlich zu `WMEXTENSION` | Hardwarelayout
+Zusätzlich zu den in der Tabelle genannten Optionen ist `WMEXTENSION`
+erforderlich. Die Rollenoptionen `WMESPNOW`, `WMESPNOW_SLAVE`,
+`WMESPNOW_BRIDGE` und `WMRXTX_ANALOG` sind jeweils nur gesetzt, wenn sie in
+der Zeile stehen. Jedes Gerät benötigt den zu seiner Rolle passenden Build.
 
-| Master | `WMESPNOW` | Regulärer ELRS-Empfänger mit funktionsfähigem HF-Teil.
-| Slave | `WMESPNOW`, `WMESPNOW_SLAVE` | Board ohne externen HF-Teil: alle unten genannten HF-Pins weglassen oder auf `-1` setzen.
-| Umschaltbarer Multiswitch | `WMESPNOW`, `WMESPNOW_SLAVE`, `WMMULTISWITCH` | Ohne externen HF-Teil: ESP-NOW (Vorgabe) oder direktes CRSF-UART.
-| Normaler ELRS-Empfänger mit Slave-Build | Dieselben Flags wie Slave, optional `WMMULTISWITCH` | Vollständiges HF-Layout: startet als gewöhnlicher OTA-Empfänger, **nicht** als ESP-NOW-Master.
+[cols="2,2,4,5",options="header"]
 |===
+| Target / Gerät | HF-Layout | Zusätzliche Optionen | Ergebnis
+| RX | vollständig | `WMESPNOW` | RX-Master für bis zu drei RX-Slaves und eine Bridge.
+| RX | keine HF-Pins | `WMESPNOW`, `WMESPNOW_SLAVE` | RX-Slave; sucht einen RX-Master.
+| RX | vollständig | `WMESPNOW`, `WMESPNOW_SLAVE` | Normaler OTA-Empfänger, kein ESP-NOW-Master.
+| TX | vollständig | `WMESPNOW` | TX-Master für eine Bridge; serielles CRSF hat Vorrang.
+| TX | vollständig | `WMESPNOW`, `WMESPNOW_BRIDGE` | Ebenfalls TX-Master; das vollständige HF-Layout wählt TX statt Bridge.
+| TX, ESP32 RX-as-TX | vollständig | `WMRXTX_ANALOG` | Lokale Analogeingänge, ohne ESP-NOW.
+| TX, ESP32 RX-as-TX | vollständig | `WMESPNOW`, `WMRXTX_ANALOG` | TX-Master mit Startwahl zwischen Bridge-Kanälen und lokalen Analogeingängen.
+| TX, USB-Bridge | keine HF-Pins | `WMESPNOW`, `WMESPNOW_BRIDGE` | Control-Slave; sucht einen TX- oder RX-Master.
+|===
+
+`WMESPNOW_SLAVE` setzt `WMESPNOW` auf einem RX-Target voraus,
+`WMESPNOW_BRIDGE` auf einem TX-Target. Ein TX mit `WMESPNOW`, aber ohne
+HF-Layout und ohne `WMESPNOW_BRIDGE`, ist ungültig. Mit `WMMULTISWITCH`
+kann ein geeigneter RX-Slave zusätzlich direktes CRSF-UART verwenden.
+
+Beim ESP32 RX-as-TX mit `WMESPNOW` und `WMRXTX_ANALOG` wartet der normale
+TX-Betrieb außerhalb von AirPort beim Start drei Sekunden auf die Anmeldung
+einer Bridge und einen gültigen Basis-RC-Frame. Trifft beides ein, wird
+Wireless gewählt; sonst wird Wi-Fi abgeschaltet und Analog gewählt. Die
+Wahl bleibt bis zum Neustart bestehen; nach späterem Bridge-Verlust wird
+nicht automatisch auf Analog umgeschaltet.
 
 Der Slave-Build wählt beim Start anhand von `hardware.json`. Fehlen **alle**
 HF-relevanten Zuordnungen, startet standardmäßig ESP-NOW; bei vollständiger
@@ -202,10 +223,11 @@ frische RC-Daten (100 ms) geht der Slave in Failsafe. Erweiterte CRSF-Frames
 können in beide Richtungen laufen. Für gewöhnliche Telemetrie vom Master zu
 den Slaves ist `WMESPNOW_TELEMETRY_BROADCAST` auf dem Master nötig; es ändert
 nicht die Rückrichtung. Der Master vergibt beim Entdecken der Slaves die
-CRSF-Aliase `0xD0–0xD3`; sie sind Slot-Adressen, keine dauerhaften Geräte-IDs.
+CRSF-Aliase `0xD0–0xD2`; sie sind Slot-Adressen, keine dauerhaften Geräte-IDs.
 Lokal hat der Slave weiterhin Empfängeradresse `0xEC`. Die Bind-UID dient der
 Gruppenzuordnung und ersetzt keine Authentifizierung oder Verschlüsselung.
-Master und Slave müssen dasselbe ESP-NOW-Protokoll unterstützen (hier v5).
+Master, Slaves und Bridge müssen das aktuelle ESP-NOW-Protokoll V6 verwenden;
+ältere V6-Discovery-Formate sind ebenfalls inkompatibel.
 Bei verlorenem Sende-ACK können erweiterte Frames erneut ankommen.
 
 == Multiswitch: Schalt- und Lichtfunktionen am Empfänger
@@ -361,8 +383,8 @@ fest vorgegeben. TX und RX mit dem Empfänger kreuzen; gemeinsame Masse und
 3,3-V-Pegel verwenden. Die übrige Pinbelegung und die Hinweise zu
 Strapping-Pins stehen in der verlinkten Board-Doku.
 
-Mit einem Stand der Standalone-Firmware, der ESP-NOW unterstützt, kann das
-Board alternativ als Slave am ELRS-ESP-NOW-Master laufen. Dazu beim ESP-IDF-Build
+Nur mit einer zum ESP-NOW-Protokoll V6 kompatiblen Standalone-Firmware kann
+das Board alternativ als Slave am ELRS-ESP-NOW-Master laufen. Dazu beim ESP-IDF-Build
 über `MULTISWITCH_BIND_PHRASE` dieselbe Bindphrase wie beim Master setzen.
 Auch diese Firmware kann nach dem Start per *BOOT* (GPIO9) zwischen UART
 und ESP-NOW wechseln. Für neue Installationen lässt sich stattdessen der

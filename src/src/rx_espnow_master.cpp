@@ -189,9 +189,11 @@ void EspNowConnector::updateConnection(const uint32_t)
         if (config.GetPowerOnCounter() != 0)
             config.SetPowerOnCounter(0);
     }
+    const bool paired = WmRxOutput::controlPaired();
     const bool active = WmRxOutput::bridgeActive();
-    if (active != controlActive)
+    if (paired != controlPaired || active != controlActive)
     {
+        controlPaired = paired;
         controlActive = active;
         devicesTriggerEvent(EVENT_CONNECTION_CHANGED);
     }
