@@ -5,6 +5,11 @@
 #include "unity.h"
 #include "CRSFParameters.h"
 #include <vector>
+#if defined(WMESPNOW)
+#include "WmTxEspNow.h"
+WmTxBridge::StartupSelection WmTxEspNow::startup;
+std::atomic<bool> WmTxEspNow::analogReady{false};
+#endif
 
 static uint16_t deadband, filter, gaugeMin, gaugeMax, gaugeScale;
 static bool calibrating;
@@ -61,6 +66,16 @@ void wmTxAnalogMenuKeepsOrderAndCallbacks()
     }
     auto &command = endpoint.entries[1];
     calibrating = false;
+#if defined(WMESPNOW)
+    WmTxEspNow::startup.begin(true, 0);
+    command.callback(command.item, lcsConfirmed);
+    TEST_ASSERT_FALSE(calibrating);
+    TEST_ASSERT_EQUAL_INT(lcsIdle, endpoint.response);
+    TEST_ASSERT_TRUE(WmTxEspNow::startup.acceptWireless(1));
+    command.callback(command.item, lcsConfirmed);
+    TEST_ASSERT_FALSE(calibrating);
+    WmTxEspNow::startup.begin(false, 0);
+#endif
     command.callback(command.item, lcsClick);
     TEST_ASSERT_EQUAL_INT(lcsAskConfirm, endpoint.response);
     command.callback(command.item, lcsConfirmed);

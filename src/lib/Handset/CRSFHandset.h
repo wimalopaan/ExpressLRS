@@ -28,6 +28,9 @@ public:
     void Begin() override;
     void End() override;
 
+#if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
+    static bool isSerialConnector(const CRSFConnector *connector);
+#endif
     void forwardMessage(const crsf_header_t *message) override;
 #if defined(WMEXTENSION) && defined(WMESPNOW)
     bool forwardsTo(crsf_addr_e device_id) override;
@@ -43,6 +46,9 @@ public:
     int getMinPacketInterval() const override;
 
 private:
+#if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
+    static const CRSFConnector *serialConnector;
+#endif
     uint8_t inBuffer[CRSF_MAX_PACKET_LEN] = {};
 
     /// OpenTX mixer sync ///

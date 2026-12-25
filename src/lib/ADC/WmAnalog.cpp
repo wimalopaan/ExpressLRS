@@ -151,14 +151,15 @@ bool WmAnalog::start()
     return false;
 }
 
-void WmAnalog::sample()
+void WmAnalog::sample(bool initial)
 {
     const int maxAdcChannels = std::min(MAX_ADC_CHANNELS, GPIO_PIN_ADC_INPUTS_COUNT);
     const float f = analogFilterCenti / 100.0f;
     for (int ch = 0; ch < maxAdcChannels; ++ch) {
         const int8_t pin = GPIO_PIN_ADC_INPUTS[ch];
         if (isAnalogPin(pin)) {
-            analogReadings[ch] = f * analogReadings[ch] + (1.0 - f) * analogRead(pin);
+            analogReadings[ch] = initial ? analogRead(pin) :
+                f * analogReadings[ch] + (1.0 - f) * analogRead(pin);
         }
     }
     const uint32_t vbat = analogRead(hardware_pin(HARDWARE_vbat));

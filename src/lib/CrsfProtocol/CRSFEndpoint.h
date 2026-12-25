@@ -110,6 +110,13 @@ protected:
      * @param message Response message to send
      */
     void sendCommandResponse(commandParameter *cmd, commandStep_e step, const char *message);
+#if defined(TARGET_TX) && defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
+    void sendCommandResponseTo(crsf_addr_e origin, commandParameter *cmd, commandStep_e step, const char *message)
+    {
+        requestOrigin = origin;
+        sendCommandResponse(cmd, step, message);
+    }
+#endif
 
     /**
      * Filters a set of selectable options within a provided range and modifies

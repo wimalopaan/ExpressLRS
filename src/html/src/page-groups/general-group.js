@@ -1,7 +1,6 @@
 import '../pages/binding-panel.js'
 import '../pages/wifi-panel.js'
 import '../pages/update-panel.js'
-import '../pages/escape32-panel.js'
 
 // FEATURE:IS_TX
 import '../pages/tx-options-panel.js'
@@ -12,6 +11,7 @@ import '../pages/buttons-panel.js'
 // /FEATURE:IS_TX
 
 // FEATURE:NOT IS_TX
+import '../pages/escape32-panel.js'
 import '../pages/rx-options-panel.js'
 import '../pages/connections-panel.js'
 import '../pages/serial-panel.js'

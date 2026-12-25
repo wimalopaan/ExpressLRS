@@ -12,11 +12,16 @@
 #include "EspNowMasterLink.h"
 #include "EspNowRadio.h"
 #include "EspNowSlaveLink.h"
+#include "WmTxBridgeEndpoint.h"
 #include "WmTxInputArbiter.h"
 #include "WmTxRadioMode.h"
 #include "common.h"
+#include "devWIFI.h"
 #include "logging.h"
 #include "options.h"
+#if defined(WMRXTX_ANALOG)
+#include "WmAnalogArming.h"
+#endif
 
 #ifndef WMTX_ESPNOW_CHANNEL
 #define WMTX_ESPNOW_CHANNEL 1
@@ -31,6 +36,12 @@ static_assert(WMTX_ESPNOW_TX_DBM >= 2 && WMTX_ESPNOW_TX_DBM <= 20, "Invalid TX E
 extern Stream *TxUSB;
 extern bool webserverPreventAutoStart;
 
+#if defined(WMRXTX_ANALOG)
+WmTxBridge::StartupSelection WmTxEspNow::startup;
+std::atomic<bool> WmTxEspNow::analogReady{false};
+std::atomic<uint32_t> WmTxEspNow::wirelessRcMicros{0};
+#endif
+
 namespace
 {
 using namespace EspNowProtocol;
@@ -42,6 +53,30 @@ WmTxBridge::InputArbiter input;
 void (*connectedCallback)() = nullptr;
 void (*disconnectedCallback)() = nullptr;
 
+class BridgeSerialConnector final : public CRSFConnector
+{
+public:
+    uint8_t GetMaxPacketBytes() const override
+    {
+#if defined(PLATFORM_ESP32_S3)
+#if ESP_ARDUINO_VERSION <= ESP_ARDUINO_VERSION_VAL(3, 0, 0)
+        return CRSF_MAX_PACKET_LEN >= 64 ? 63 : CRSF_MAX_PACKET_LEN;
+#endif
+#endif
+        return CRSF_MAX_PACKET_LEN;
+    }
+
+    void forwardMessage(const crsf_header_t *message) override
+    {
+        const auto size = size_t(message->frame_size) + CRSF_FRAME_NOT_COUNTED_BYTES;
+        if (TxUSB->write(reinterpret_cast<const uint8_t *>(message), size) != size)
+            ERRLN("TX ESP-NOW USB output truncated");
+    }
+};
+
+BridgeSerialConnector bridgeSerial;
+WmTxBridgeEndpoint bridgeEndpoint;
+
 class TxEspNow final : public CRSFConnector
 {
 public:
@@ -51,6 +86,7 @@ public:
     void sent(bool success);
     void serialReceived(uint8_t frameType);
     bool stopped() const { return radioStopped.load(); }
+    bool bridgeConnected() const { return peerConnected.load(); }
 
     bool forwardsTo(crsf_addr_e address) override
     {
@@ -83,6 +119,7 @@ private:
     Mac knownPeer{};
     std::atomic<bool> ready{false};
     std::atomic<bool> radioStopped{true};
+    std::atomic<bool> peerConnected{false};
     bool recovering = false;
     uint32_t lastStart = 0;
     uint32_t channelStarted = 0;
@@ -168,12 +205,20 @@ void TxEspNow::start()
 
 void TxEspNow::stop()
 {
+    peerConnected.store(false);
     if (ready.load())
     {
         ready = false;
         radio.stop();
     }
     radioStopped = true;
+#if defined(WMRXTX_ANALOG)
+    if (WmTxEspNow::startup.source.load() == WmTxBridge::StartupSource::Wireless)
+    {
+        WmTxEspNow::wirelessRcMicros.store(0);
+        WmAnalogArming::wirelessState().observe(true, 0);
+    }
+#endif
     if (input.active() == Input::EspNow)
     {
         input.disconnected(Input::EspNow);
@@ -205,11 +250,29 @@ void TxEspNow::processFrame(Frame &frame)
         return;
     }
 #if defined(WMRXTX_ANALOG)
-    if (frame.data[2] < CRSF_FRAMETYPE_DEVICE_PING)
+    const auto source = WmTxEspNow::startup.source.load();
+    const bool baseChannels = frame.data[2] == CRSF_FRAMETYPE_RC_CHANNELS_PACKED;
+    if (source == WmTxBridge::StartupSource::Waiting)
+    {
+        if (!baseChannels || !slave.connected(micros()) ||
+            !WmTxEspNow::startup.acceptWireless(millis()))
+            return;
+    }
+    else if (source != WmTxBridge::StartupSource::Unrestricted &&
+             source != WmTxBridge::StartupSource::Wireless)
+        return;
+    if (source == WmTxBridge::StartupSource::Wireless && !slave.connected(micros()))
+        return;
+    if (source == WmTxBridge::StartupSource::Unrestricted &&
+        frame.data[2] < CRSF_FRAMETYPE_DEVICE_PING)
         return;
 #endif
     const uint32_t now = millis();
-    if (!input.accept(Input::EspNow, now))
+    bool preserveChannels = false;
+#if defined(WMRXTX_ANALOG)
+    preserveChannels = WmTxEspNow::startup.source.load() == WmTxBridge::StartupSource::Wireless;
+#endif
+    if (!input.acceptWireless(frame.data[2], preserveChannels, now))
         return;
     lastWirelessFrame = now;
     webserverPreventAutoStart = true;
@@ -218,6 +281,13 @@ void TxEspNow::processFrame(Frame &frame)
         connectedCallback();
 #endif
     crsfRouter.processMessage(this, reinterpret_cast<crsf_header_t *>(frame.data.data()));
+#if defined(WMRXTX_ANALOG)
+    if (baseChannels && WmTxEspNow::startup.source.load() == WmTxBridge::StartupSource::Wireless)
+    {
+        const uint32_t received = micros();
+        WmTxEspNow::wirelessRcMicros.store(received ? received : UINT32_MAX);
+    }
+#endif
 }
 
 void TxEspNow::processEvents()
@@ -261,6 +331,21 @@ void TxEspNow::readUsb()
     usbParser.processBytes(nullptr, data, count, [this](const crsf_header_t *message) {
         const auto *bytes = reinterpret_cast<const uint8_t *>(message);
         const size_t size = size_t(message->frame_size) + 2;
+        if (message->type >= CRSF_FRAMETYPE_DEVICE_PING &&
+            message->frame_size >= CRSF_EXT_FRAME_SIZE(0))
+        {
+            const auto *extended = reinterpret_cast<const crsf_ext_header_t *>(message);
+            if (extended->dest_addr == CRSF_ADDRESS_ESPNOW_BRIDGE ||
+                (extended->dest_addr == CRSF_ADDRESS_BROADCAST &&
+                 message->type == CRSF_FRAMETYPE_DEVICE_PING))
+            {
+                bridgeSerial.addDevice(extended->orig_addr);
+                if (bridgeEndpoint.process(message, ready && master.peerMac(0) != EmptyMac))
+                    return;
+            }
+        }
+        if (!ready)
+            return;
         if (master.peerMac(0) == EmptyMac)
         {
             events.countDropped();
@@ -278,6 +363,13 @@ void TxEspNow::expireInput()
         return;
     input.disconnected(Input::EspNow);
     slave.discardOutgoing();
+#if defined(WMRXTX_ANALOG)
+    if (WmTxEspNow::startup.source.load() == WmTxBridge::StartupSource::Wireless)
+    {
+        WmTxEspNow::wirelessRcMicros.store(0);
+        WmAnalogArming::wirelessState().observe(true, 0);
+    }
+#endif
 #if !defined(WMRXTX_ANALOG)
     if (disconnectedCallback)
         disconnectedCallback();
@@ -291,8 +383,22 @@ void TxEspNow::tick()
     {
         slave.expire(now);
         expireInput();
+#if defined(WMRXTX_ANALOG)
+        if (WmTxEspNow::startup.source.load() == WmTxBridge::StartupSource::Wireless &&
+            !slave.connected(now))
+        {
+            WmTxEspNow::wirelessRcMicros.store(0);
+            WmAnalogArming::wirelessState().observe(true, 0);
+        }
+#endif
+        uint32_t dwell = EspNowChannelScan::DwellUs;
+#if defined(WMRXTX_ANALOG)
+        if (WmTxEspNow::startup.source.load() == WmTxBridge::StartupSource::Waiting)
+            // Leave time to visit all 13 channels inside the startup window.
+            dwell = 200000;
+#endif
         const uint8_t channel = channelScan.next(now, radio.firstChannel(), radio.lastChannel(),
-                                                 slave.hasMaster(now), slave.sending());
+                                                 slave.hasMaster(now), slave.sending(), dwell);
         if (channel && channel != radio.channel())
         {
             if (!radio.removePeer(Broadcast) || !radio.removePeer(knownPeer) || !radio.setChannel(channel))
@@ -308,6 +414,7 @@ void TxEspNow::tick()
     else
     {
         master.expire(now);
+        peerConnected.store(master.peerMac(0) != EmptyMac);
         if (master.peerMac(0) != EmptyMac)
             webserverPreventAutoStart = true;
     }
@@ -342,7 +449,29 @@ void TxEspNow::reportErrors()
 
 void TxEspNow::poll()
 {
-    if (connectionState > noCrossfire || InBindingMode || !firmwareOptions.hasUID)
+    if (connectionState > noCrossfire || InBindingMode)
+    {
+        stop();
+        return;
+    }
+    if (WmTxEspNow::bridgeMode())
+        readUsb();
+#if defined(WMRXTX_ANALOG)
+    WmTxEspNow::startup.expire(millis());
+    const auto source = WmTxEspNow::startup.source.load();
+    if (source == WmTxBridge::StartupSource::Wireless)
+        WmTxBridge::expireWirelessRc(WmTxEspNow::wirelessRcMicros, micros());
+    if (source == WmTxBridge::StartupSource::StoppingWifi)
+    {
+        stop();
+        if (radio.powerOff())
+            WmTxEspNow::startup.wifiStopped();
+        return;
+    }
+    if (source == WmTxBridge::StartupSource::Analog)
+        return;
+#endif
+    if (!firmwareOptions.hasUID)
     {
         stop();
         return;
@@ -359,8 +488,6 @@ void TxEspNow::poll()
         return;
     }
     processEvents();
-    if (WmTxEspNow::bridgeMode())
-        readUsb();
     const uint32_t now = micros();
     if (WmTxEspNow::bridgeMode() ? master.sendTimedOut(now) : slave.sendTimedOut(now))
     {
@@ -377,7 +504,12 @@ bool initializeDevice()
 {
     if (!WmTxEspNow::bridgeMode() && firmwareOptions.is_airport)
         return false;
-    if (!WmTxEspNow::bridgeMode())
+    if (WmTxEspNow::bridgeMode())
+    {
+        bridgeEndpoint.begin(setWifiUpdateMode);
+        crsfRouter.addConnector(&bridgeSerial);
+    }
+    else
     {
         bridge.addDevice(CRSF_ADDRESS_ELRS_LUA);
         bridge.addDevice(CRSF_ADDRESS_RADIO_TRANSMITTER);
@@ -388,6 +520,10 @@ bool initializeDevice()
 
 int startDevice()
 {
+#if defined(WMRXTX_ANALOG)
+    if (WmTxEspNow::startup.source.load() == WmTxBridge::StartupSource::Waiting)
+        WmTxEspNow::startup.begin(true, millis());
+#endif
     if (!firmwareOptions.hasUID)
         ERRLN("TX ESP-NOW requires a binding phrase");
     bridge.start();
@@ -423,20 +559,11 @@ bool WmTxEspNow::selectRadioMode()
          GPIO_PIN_BUSY, GPIO_PIN_BUSY_2, GPIO_PIN_RST, GPIO_PIN_RST_2,
          GPIO_PIN_ANT_CTRL, hardware_pin(HARDWARE_ant_group), GPIO_PIN_PA_ENABLE, GPIO_PIN_RFamp_APC2,
          GPIO_PIN_RX_ENABLE, GPIO_PIN_TX_ENABLE, GPIO_PIN_RX_ENABLE_2, GPIO_PIN_TX_ENABLE_2});
+    if (radioMode == RadioMode::Bridge)
+        options_SetEspNowBridgeDeviceName();
 #if defined(PLATFORM_ESP32) && defined(WMRXTX_ANALOG)
     if (radioMode == RadioMode::Transmitter)
-    {
-        const int vbatChannel = digitalPinToAnalogChannel(hardware_pin(HARDWARE_vbat));
-        if (vbatChannel >= SOC_ADC_MAX_CHANNEL_NUM)
-            radioMode = RadioMode::Invalid;
-        const int count = std::min(int(MAX_ADC_CHANNELS), int(GPIO_PIN_ADC_INPUTS_COUNT));
-        for (int i = 0; i < count; ++i)
-        {
-            const int channel = digitalPinToAnalogChannel(GPIO_PIN_ADC_INPUTS[i]);
-            if (channel >= SOC_ADC_MAX_CHANNEL_NUM)
-                radioMode = RadioMode::Invalid;
-        }
-    }
+        startup.begin(!firmwareOptions.is_airport, 0);
 #endif
     return radioMode != RadioMode::Invalid;
 }
@@ -444,6 +571,11 @@ bool WmTxEspNow::selectRadioMode()
 bool WmTxEspNow::bridgeMode()
 {
     return radioMode == RadioMode::Bridge;
+}
+
+bool WmTxEspNow::bridgeConnected()
+{
+    return bridge.bridgeConnected();
 }
 
 bool WmTxEspNow::radioEnabled()
@@ -461,6 +593,12 @@ bool WmTxEspNow::serialSelected()
     return input.active() != Input::EspNow;
 }
 
+#if defined(WMRXTX_ANALOG)
+bool WmTxEspNow::isWirelessConnector(const CRSFConnector *connector)
+{
+    return connector == &bridge;
+}
+#endif
 void WmTxEspNow::serialReceived(const uint8_t frameType)
 {
     bridge.serialReceived(frameType);

@@ -11,6 +11,13 @@
 #include "helpers.h"
 #include "deferred.h"
 #include "msptypes.h"
+#if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
+#include "WmAnalogArming.h"
+#include "devWIFI.h"
+#if defined(WMESPNOW)
+#include "WmTxEspNow.h"
+#endif
+#endif
 
 #define STR_LUA_ALLAUX         "AUX1;AUX2;AUX3;AUX4;AUX5;AUX6;AUX7;AUX8;AUX9;AUX10;AUX11;AUX12"
 #define STR_LUA_ALLAUX_UPDOWN  "AUX1" LUASYM_ARROW_UP ";AUX1" LUASYM_ARROW_DN ";AUX2" LUASYM_ARROW_UP ";AUX2" LUASYM_ARROW_DN \
@@ -198,6 +205,29 @@ static commandParameter luaWebUpdate = {
     lcsIdle, // step
     STR_EMPTYSPACE
 };
+
+#if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
+bool TXModuleEndpoint::rejectUntrustedWifiWrite(const CRSFConnector *connector, const crsf_header_t *message)
+{
+  if (message->type != CRSF_FRAMETYPE_PARAMETER_WRITE ||
+      message->frame_size < CRSF_EXT_FRAME_SIZE(2))
+    return false;
+  const bool serial = CRSFHandset::isSerialConnector(connector);
+#if defined(WMESPNOW)
+  const bool wireless = WmTxEspNow::isWirelessConnector(connector);
+#else
+  const bool wireless = false;
+#endif
+  if (WmAnalogArming::wifiCommandSourceAllowed(serial, wireless))
+    return false;
+  const auto *ext = reinterpret_cast<const crsf_ext_header_t *>(message);
+  if ((ext->dest_addr != CRSF_ADDRESS_CRSF_TRANSMITTER && ext->dest_addr != CRSF_ADDRESS_BROADCAST) ||
+      ext->payload[0] != luaWebUpdate.common.id)
+    return false;
+  sendCommandResponseTo(ext->orig_addr, &luaWebUpdate, lcsIdle, "Active CRSF input only");
+  return true;
+}
+#endif
 
 static commandParameter luaRxWebUpdate = {
     {"Enable Rx WiFi", CRSF_COMMAND},
@@ -491,6 +521,33 @@ void TXModuleEndpoint::handleWifiBle(propertiesCommon *item, uint8_t arg)
   const char *textRunning;
   if ((void *)item == (void *)&luaWebUpdate)
   {
+#if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
+    if (
+#if defined(WMESPNOW)
+        !WmTxEspNow::bridgeMode() &&
+#endif
+        ((commandStep_e)arg == lcsClick || (commandStep_e)arg == lcsConfirmed) &&
+        WmAnalogArming::activeArmed(millis()))
+    {
+      sendCommandResponse(cmd, lcsIdle, "Disarm active CRSF input");
+      return;
+    }
+    if (
+#if defined(WMESPNOW)
+        !WmTxEspNow::bridgeMode() &&
+#endif
+        (commandStep_e)arg == lcsClick)
+    {
+      sendCommandResponse(cmd, lcsAskConfirm, "Enter WiFi Update?");
+      return;
+    }
+    if (
+#if defined(WMESPNOW)
+        !WmTxEspNow::bridgeMode() &&
+#endif
+        (commandStep_e)arg == lcsConfirmed && cmd->step != lcsAskConfirm)
+      return;
+#endif
     setTargetState = &setWifiUpdateMode;
     textConfirm = "Enter WiFi Update?";
     textRunning = "WiFi Running...";
@@ -516,6 +573,18 @@ void TXModuleEndpoint::handleWifiBle(propertiesCommon *item, uint8_t arg)
 
     case lcsConfirmed:
       sendCommandResponse(cmd, lcsExecuting, textRunning);
+#if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
+      if ((void *)item == (void *)&luaWebUpdate
+#if defined(WMESPNOW)
+          && !WmTxEspNow::bridgeMode()
+#endif
+      )
+      {
+        if (!setWifiUpdateModeFromCrsf())
+          sendCommandResponse(cmd, lcsIdle, "Disarm active CRSF input");
+        return;
+      }
+#endif
       setTargetState();
       break;
 

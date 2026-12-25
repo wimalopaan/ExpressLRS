@@ -6,6 +6,10 @@
 
 #if defined(TARGET_TX)
 #include "config.h"
+#if defined(WMEXTENSION) && defined(WMESPNOW)
+#include "WmTxBridgeLed.h"
+#include "WmTxEspNow.h"
+#endif
 #endif
 
 #include "crsf_protocol.h"
@@ -397,6 +401,16 @@ static int start()
 
 static int timeout()
 {
+#if defined(TARGET_TX) && defined(WMEXTENSION) && defined(WMESPNOW)
+    if (WmTxEspNow::bridgeMode() && connectionState < FAILURE_STATES)
+    {
+        const bool wifi = connectionState == wifiUpdate || wifiModeActive;
+        const bool linked = WmTxEspNow::bridgeConnected();
+        const uint32_t color = wifi ? 0x0000c0 : linked ? 0x00c000 : 0xc06000;
+        WS281BsetLED(WmTxBridge::ledOn(wifi, linked, millis()) ? color : 0);
+        return NORMAL_UPDATE_INTERVAL;
+    }
+#endif
     if (blinkyState == STARTUP && connectionState < FAILURE_STATES)
     {
         return blinkyUpdate();

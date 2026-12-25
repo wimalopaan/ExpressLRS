@@ -14,9 +14,10 @@ public:
         candidate = channel;
     }
 
-    uint8_t next(uint32_t now, uint8_t first, uint8_t last, bool hasMaster, bool sending)
+    uint8_t next(uint32_t now, uint8_t first, uint8_t last, bool hasMaster, bool sending,
+                 uint32_t dwell = DwellUs)
     {
-        if (hasMaster || sending || first == last || uint32_t(now - lastAttempt) < DwellUs)
+        if (hasMaster || sending || first == last || uint32_t(now - lastAttempt) < dwell)
             return 0;
         const uint8_t channel = candidate >= last ? first : candidate + 1;
         reset(now, channel);

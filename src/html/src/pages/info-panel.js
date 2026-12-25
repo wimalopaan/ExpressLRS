@@ -12,7 +12,7 @@ class InfoPanel extends LitElement {
     render() {
         return html`
             <div class="mui-panel mui--text-title">Information</div>
-            ${hardwareIssue() ? html`<div class="mui-panel error-bg">${hardwareUndefined() ? 'Hardware definition was not found.' : 'Radio chip was not detected.'} <a href="#hardware">Open Hardware Layout</a> to correct it, then reboot.</div>` : ''}
+            ${hardwareIssue() ? html`<div class="mui-panel error-bg">${hardwareUndefined() ? 'Hardware definition is missing or invalid.' : 'Radio chip was not detected.'} <a href="#hardware">Open Hardware Layout</a> to correct it, then reboot.</div>` : ''}
             <div class="mui-panel">
                 <table class="mui-table mui-table--bordered">
                     <tbody>

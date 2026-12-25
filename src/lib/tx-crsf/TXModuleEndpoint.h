@@ -27,9 +27,17 @@ public:
     bool handleRaw(const CRSFConnector *connector, const crsf_header_t *message) override;
     void handleMessage(const crsf_header_t *message) override;
 #if defined(WMEXTENSION) && defined(WMCRSF_CHAN_EXT)
-    void RcPacketToChannelsData(const crsf_header_t *message, uint8_t offset);
+    void RcPacketToChannelsData(const crsf_header_t *message, uint8_t offset
+#if defined(WMRXTX_ANALOG)
+                                , bool fromSerial = true, bool updateChannels = true, bool fromWireless = false
+#endif
+    );
 #else
-    void RcPacketToChannelsData(const crsf_header_t *message);
+    void RcPacketToChannelsData(const crsf_header_t *message
+#if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
+                                , bool fromSerial = true, bool updateChannels = true, bool fromWireless = false
+#endif
+    );
 #endif
 
     void updateFolderNamesAndVisibility();
@@ -56,6 +64,7 @@ protected:
 private:
 #if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
     void registerWmAnalogParameters();
+    bool rejectUntrustedWifiWrite(const CRSFConnector *connector, const crsf_header_t *message);
 #endif
     uint8_t luaWarningFlags = 0b00000000; //8 flag, 1 bit for each flag. set the bit to 1 to show specific warning. 3 MSB is for critical flag
 

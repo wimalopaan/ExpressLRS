@@ -175,13 +175,16 @@ wm_extensions_disable_for_native()
 device_name_override = os.environ.get("ELRS_DEVICE_NAME")
 if device_name_override is not None:
     slave_defines = ("WMEXTENSION", "WMESPNOW", "WMESPNOW_SLAVE")
-    if isRX and all(any(re.search(rf"(^|\s)-D\s*{name}(=\S*)?(?=\s|$)", flag)
-                        for flag in build_flags) for name in slave_defines):
-        if not device_name_override.strip() or len(device_name_override.encode("utf-8")) > 16:
-            print_error("ELRS_DEVICE_NAME must be nonblank and at most 16 UTF-8 bytes")
-        env["DEVICE_NAME"] = device_name_override
+    is_slave = isRX and all(any(re.search(rf"(^|\s)-D\s*{name}(=\S*)?(?=\s|$)", flag)
+                                for flag in build_flags) for name in slave_defines)
+    if '_TX_' in target_name or is_slave:
+        from UnifiedConfiguration import validateDeviceName
+        try:
+            env["DEVICE_NAME"] = validateDeviceName(device_name_override)
+        except ValueError as error:
+            print_error(str(error))
     else:
-        print("WARNING: ELRS_DEVICE_NAME is only supported for ESP-NOW slave builds; ignoring")
+        print("WARNING: ELRS_DEVICE_NAME is only supported for TX and ESP-NOW slave builds; ignoring")
 
 def wm_tx_only_extensions():
     # TX-only WM extensions are ignored for RX targets

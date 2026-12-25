@@ -1,6 +1,8 @@
 #include <unity.h>
 
 #include "WmTxInputArbiter.h"
+#include "WmTxBridgeLed.h"
+#include "WmDeviceName.h"
 #include "WmTxRadioMode.h"
 #include "EspNowMasterLink.h"
 #include "EspNowSlaveLink.h"
@@ -8,8 +10,37 @@
 using WmTxBridge::Input;
 using WmTxBridge::InputArbiter;
 
+void analogArmingRequiresFreshSerialStatus();
+void analogArmingHandlesClockWrapAndStaleStatus();
+
 void setUp() {}
 void tearDown() {}
+
+static void bridgeLedShowsLinkAndWifiIndependently()
+{
+    TEST_ASSERT_TRUE(WmTxBridge::ledOn(false, false, 0));
+    TEST_ASSERT_FALSE(WmTxBridge::ledOn(false, false, 500));
+    TEST_ASSERT_TRUE(WmTxBridge::ledOn(false, false, 1000));
+    TEST_ASSERT_TRUE(WmTxBridge::ledOn(false, true, 500));
+    TEST_ASSERT_TRUE(WmTxBridge::ledOn(true, true, 0));
+    TEST_ASSERT_FALSE(WmTxBridge::ledOn(true, true, 100));
+    TEST_ASSERT_TRUE(WmTxBridge::ledOn(true, false, 200));
+}
+
+static void bridgeAndSlaveNamesPreserveSuffixAndUtf8()
+{
+    char name[17] = "C3";
+    WmDeviceName::setWithSuffix(name, name, " Bridge");
+    TEST_ASSERT_EQUAL_STRING("C3 Bridge", name);
+
+    WmDeviceName::setWithSuffix(name, "1234567890123456", " Bridge");
+    TEST_ASSERT_EQUAL_STRING("123456789 Bridge", name);
+    WmDeviceName::setWithSuffix(name, "12345678\xc3\xa4Z", " Bridge");
+    TEST_ASSERT_EQUAL_STRING("12345678 Bridge", name);
+
+    WmDeviceName::setWithSuffix(name, "1234567890123456", " Slave");
+    TEST_ASSERT_EQUAL_STRING("1234567890 Slave", name);
+}
 
 static void serialPreemptsAndBridgeWaitsForTimeout()
 {
@@ -59,6 +90,21 @@ static void analogSerialChannelsDoNotBlockWirelessConfiguration()
     TEST_ASSERT_EQUAL_INT(static_cast<int>(Input::Serial), static_cast<int>(arbiter.active()));
 }
 
+static void serialConfigurationDoesNotInterruptSelectedWirelessChannels()
+{
+    InputArbiter arbiter;
+    TEST_ASSERT_TRUE(arbiter.acceptWireless(CRSF_FRAMETYPE_RC_CHANNELS_PACKED, true, 0));
+    TEST_ASSERT_TRUE(arbiter.acceptSerial(CRSF_FRAMETYPE_PARAMETER_WRITE, true, 1));
+    TEST_ASSERT_TRUE(arbiter.acceptWireless(CRSF_FRAMETYPE_RC_CHANNELS_PACKED, true, 2));
+#if defined(WMEXTENSION) && defined(WMCRSF_CHAN_EXT)
+    TEST_ASSERT_TRUE(arbiter.acceptWireless(CRSF_FRAMETYPE_RC_CHANNELS_EXTENDED, true, 3));
+#endif
+    TEST_ASSERT_FALSE(arbiter.acceptWireless(CRSF_FRAMETYPE_PARAMETER_READ, true, 4));
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(Input::Serial), static_cast<int>(arbiter.active()));
+    TEST_ASSERT_TRUE(arbiter.acceptWireless(CRSF_FRAMETYPE_PARAMETER_READ, true, 101));
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(Input::EspNow), static_cast<int>(arbiter.active()));
+}
+
 static void radioModeFollowsPinConfiguration()
 {
     using WmTxBridge::classifyRadioMode;
@@ -77,6 +123,39 @@ static void radioModeFollowsPinConfiguration()
     TEST_ASSERT_EQUAL_INT(static_cast<int>(RadioMode::Invalid), static_cast<int>(classifyRadioMode(true, absent, noSecond, {7})));
     TEST_ASSERT_EQUAL_INT(static_cast<int>(RadioMode::Invalid), static_cast<int>(classifyRadioMode(true, radio, partialSecond, {-1})));
     TEST_ASSERT_EQUAL_INT(static_cast<int>(RadioMode::Invalid), static_cast<int>(classifyRadioMode(true, radio, noSecond, {-2})));
+}
+
+static void analogStartupLocksTheSelectedSource()
+{
+    using WmTxBridge::StartupSelection;
+    using WmTxBridge::StartupSource;
+    StartupSelection selection;
+    selection.begin(true, UINT32_MAX - 1000);
+    TEST_ASSERT_FALSE(selection.acceptWireless(1999));
+    selection.expire(1999);
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(StartupSource::StoppingWifi), static_cast<int>(selection.source.load()));
+    TEST_ASSERT_FALSE(selection.acceptWireless(2000));
+    selection.wifiStopped();
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(StartupSource::Analog), static_cast<int>(selection.source.load()));
+    TEST_ASSERT_FALSE(selection.acceptWireless(2001));
+
+    selection.begin(true, 100);
+    TEST_ASSERT_TRUE(selection.acceptWireless(3099));
+    selection.expire(3100);
+    selection.wifiStopped();
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(StartupSource::Wireless), static_cast<int>(selection.source.load()));
+    TEST_ASSERT_TRUE(selection.acceptWireless(5000));
+}
+
+static void expiredWirelessChannelsStayInvalidAcrossClockWrap()
+{
+    std::atomic<uint32_t> last{UINT32_MAX - 100};
+    WmTxBridge::expireWirelessRc(last, 999899);
+    TEST_ASSERT_NOT_EQUAL(0, last.load());
+    WmTxBridge::expireWirelessRc(last, 999900);
+    TEST_ASSERT_EQUAL_UINT32(0, last.load());
+    WmTxBridge::expireWirelessRc(last, UINT32_MAX - 100);
+    TEST_ASSERT_EQUAL_UINT32(0, last.load());
 }
 
 static void txAndRxProfilesRejectEachOthersPackets()
@@ -412,10 +491,17 @@ int main()
 {
     UNITY_BEGIN();
     RUN_TEST(serialPreemptsAndBridgeWaitsForTimeout);
+    RUN_TEST(bridgeLedShowsLinkAndWifiIndependently);
+    RUN_TEST(bridgeAndSlaveNamesPreserveSuffixAndUtf8);
     RUN_TEST(serialTrafficExtendsPriorityAcrossClockWrap);
     RUN_TEST(disconnectionsReleaseOnlyTheAffectedInput);
+    RUN_TEST(analogArmingRequiresFreshSerialStatus);
+    RUN_TEST(analogArmingHandlesClockWrapAndStaleStatus);
     RUN_TEST(analogSerialChannelsDoNotBlockWirelessConfiguration);
+    RUN_TEST(serialConfigurationDoesNotInterruptSelectedWirelessChannels);
     RUN_TEST(radioModeFollowsPinConfiguration);
+    RUN_TEST(analogStartupLocksTheSelectedSource);
+    RUN_TEST(expiredWirelessChannelsStayInvalidAcrossClockWrap);
     RUN_TEST(txAndRxProfilesRejectEachOthersPackets);
     RUN_TEST(txProfileRejectsInvalidFramePrefixesAndPayloads);
     RUN_TEST(txProfileTransportsUnmodifiedFramesInBothDirections);

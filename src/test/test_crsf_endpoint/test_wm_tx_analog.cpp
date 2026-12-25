@@ -99,4 +99,8 @@ void wmTxAnalogPreservesSamplingAndCalibration()
     TEST_ASSERT_EQUAL_UINT32(CRSF_CHANNEL_VALUE_STD_MIN, ChannelData[1]);
     TEST_ASSERT_EQUAL_INT(36, gaugeDuty);
     TEST_ASSERT_GREATER_THAN_UINT(1, gaugeWrites);
+    setAnalogFilter(99);
+    analogValue = 1000;
+    WmAnalog::sample(true);
+    TEST_ASSERT_EQUAL_UINT32(CRSF_CHANNEL_VALUE_MID, ChannelData[0]);
 }

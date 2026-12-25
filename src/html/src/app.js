@@ -75,7 +75,11 @@ export class App extends LitElement {
                             <!-- /FEATURE:NOT IS_TX -->
                             <li><a id="menu-wifi" href="#wifi"><span class="mui--align-middle icon--symbols icon--symbols--wifi"></span>WiFi</a></li>
                             <li><a id="menu-update" href="#update"><span class="mui--align-middle icon--symbols icon--symbols--update"></span>Update</a></li>
-                            <li><a id="menu-escape32" href="#escape32"><span class="mui--align-middle icon--symbols icon--symbols--update"></span>Escape32</a></li>
+                            <!-- FEATURE:NOT IS_TX -->
+                            ${elrsState.settings?.escape32_fw !== undefined ? html`
+                                <li><a id="menu-escape32" href="#escape32"><span class="mui--align-middle icon--symbols icon--symbols--update"></span>Escape32</a></li>
+                            ` : ''}
+                            <!-- /FEATURE:NOT IS_TX -->
                         </ul>
                     </li>
                     <li ?hidden="${!hardwareIssue()}">
@@ -232,9 +236,9 @@ export class App extends LitElement {
                 return html`<wifi-panel></wifi-panel>`
             case 'update':
                 return html`<update-panel></update-panel>`
+            // FEATURE:NOT IS_TX
             case 'escape32':
                 return html`<escape32-panel></escape32-panel>`
-            // FEATURE:NOT IS_TX
             case 'connections':
                 return elrsState.config.pwm !== undefined ? html`<connections-panel></connections-panel>` : null
             case 'serial':
@@ -354,7 +358,14 @@ export class App extends LitElement {
     // Route navigation orchestration
     renderRoute() {
         let route = (location.hash || '#info').replace('#', '')
-        if (hardwareIssue() && !['info', 'hardware'].includes(route)) {
+        // FEATURE:IS_TX
+        if (route === 'escape32') {
+            location.hash = '#info'
+            return Promise.resolve()
+        }
+        // /FEATURE:IS_TX
+        if ((hardwareIssue() && !['info', 'hardware'].includes(route)) ||
+            (route === 'escape32' && elrsState.settings?.escape32_fw === undefined)) {
             location.hash = '#info'
             return Promise.resolve()
         }

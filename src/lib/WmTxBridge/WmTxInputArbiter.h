@@ -42,6 +42,17 @@ public:
         return false;
     }
 
+    bool acceptWireless(uint8_t type, bool preserveChannels, uint32_t now)
+    {
+        // Serial commands retain response priority without interrupting the selected RC stream.
+        return accept(Input::EspNow, now) ||
+               (preserveChannels && (type == CRSF_FRAMETYPE_RC_CHANNELS_PACKED
+#if defined(WMEXTENSION) && defined(WMCRSF_CHAN_EXT)
+                                     || type == CRSF_FRAMETYPE_RC_CHANNELS_EXTENDED
+#endif
+                                     ));
+    }
+
     Input active() const { return selected.load(std::memory_order_relaxed); }
 
     void disconnected(const Input input)

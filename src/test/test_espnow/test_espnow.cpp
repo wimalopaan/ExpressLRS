@@ -714,6 +714,15 @@ void test_slave_channel_scan_locks_only_on_matching_master_and_resumes_after_los
     TEST_ASSERT_EQUAL_UINT8(3, scan.next(now, 1, 11, slave.hasMaster(now), slave.sending()));
 }
 
+void test_startup_scan_can_visit_all_thirteen_channels_within_three_seconds()
+{
+    EspNowChannelScan scan;
+    scan.reset(0, 1);
+    for (uint8_t expected = 2; expected <= 13; ++expected)
+        TEST_ASSERT_EQUAL_UINT8(expected, scan.next(uint32_t(expected - 1) * 200000, 1, 13,
+                                                   false, false, 200000));
+}
+
 void test_latest_local_channels_are_delivered_to_every_peer_without_backlog()
 {
     join();
@@ -1283,6 +1292,7 @@ int main()
     RUN_TEST(test_discovery_rejects_mac_tables_and_previous_protocol_version);
     RUN_TEST(test_master_restart_requires_fresh_registration);
     RUN_TEST(test_slave_channel_scan_locks_only_on_matching_master_and_resumes_after_loss);
+    RUN_TEST(test_startup_scan_can_visit_all_thirteen_channels_within_three_seconds);
     RUN_TEST(test_latest_local_channels_are_delivered_to_every_peer_without_backlog);
     RUN_TEST(test_routed_rc_cannot_replace_local_channels_or_fill_message_queue);
     RUN_TEST(test_fifth_slave_cannot_displace_registered_peers);

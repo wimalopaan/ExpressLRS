@@ -9,7 +9,7 @@ namespace WmAnalog
 {
 bool initialize();
 bool start();
-void sample();
+void sample(bool initial = false);
 }
 
 void startInputCalibration();

@@ -4,6 +4,9 @@
 #include "devADC.h"
 #include "logging.h"
 #include "WmAnalog.h"
+#if defined(WMEXTENSION) && defined(WMESPNOW) && defined(WMRXTX_ANALOG)
+#include "WmTxEspNow.h"
+#endif
 
 static volatile int analogReadings[ADC_MAX_DEVICES];
 
@@ -12,8 +15,23 @@ int getADCReading(adc_reading reading)
     return analogReadings[reading];
 }
 
+#if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
+static bool initialize()
+{
+#if defined(WMESPNOW)
+    if (WmTxEspNow::startup.source.load() != WmTxBridge::StartupSource::Unrestricted)
+        return true;
+#endif
+    return WmAnalog::initialize();
+}
+#endif
+
 static int start()
 {
+#if defined(WMEXTENSION) && defined(WMESPNOW) && defined(WMRXTX_ANALOG)
+    if (WmTxEspNow::startup.source.load() != WmTxBridge::StartupSource::Unrestricted)
+        return DURATION_IMMEDIATELY;
+#endif
 #if defined(GPIO_PIN_JOYSTICK)
     if (GPIO_PIN_JOYSTICK != UNDEF_PIN)
     {
@@ -37,6 +55,23 @@ static int start()
 
 static int timeout()
 {
+#if defined(WMEXTENSION) && defined(WMESPNOW) && defined(WMRXTX_ANALOG)
+    const auto source = WmTxEspNow::startup.source.load();
+    if (source != WmTxBridge::StartupSource::Unrestricted)
+    {
+        if (source != WmTxBridge::StartupSource::Analog || connectionState >= wifiUpdate)
+            return ADC_READING_PERIOD_MS;
+        if (!WmTxEspNow::analogReady.load())
+        {
+            if (!WmAnalog::initialize())
+                return ADC_READING_PERIOD_MS;
+            if (WmAnalog::start())
+                WmAnalog::sample(true);
+            WmTxEspNow::analogReady.store(true);
+            return ADC_READING_PERIOD_MS;
+        }
+    }
+#endif
     extern volatile bool busyTransmitting;
     static bool fullWait = true;
 
@@ -77,7 +112,7 @@ static int timeout()
 
 device_t ADC_device = {
     #if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
-    .initialize = WmAnalog::initialize,
+    .initialize = initialize,
     #else
     .initialize = nullptr,
     #endif
