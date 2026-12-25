@@ -9,6 +9,31 @@
 #include <cstring>
 #include <vector>
 
+// The lifecycle fixture builds the RX connector with a virtual forwardsTo().
+#ifndef WMEXTENSION
+#define TEST_UNDEFINE_WMEXTENSION
+#define WMEXTENSION 1
+#endif
+#ifndef WMESPNOW
+#define TEST_UNDEFINE_WMESPNOW
+#define WMESPNOW 1
+#endif
+#ifndef TARGET_RX
+#define TEST_UNDEFINE_TARGET_RX
+#define TARGET_RX 1
+#endif
+#include "CRSFConnector.h"
+#ifdef TEST_UNDEFINE_TARGET_RX
+#undef TARGET_RX
+#endif
+#ifdef TEST_UNDEFINE_WMESPNOW
+#undef WMESPNOW
+#endif
+#ifdef TEST_UNDEFINE_WMEXTENSION
+#undef WMEXTENSION
+#endif
+bool CRSFConnector::forwardsTo(crsf_addr_e) { return false; }
+
 void wmLifecycleSelectsRadioAndAppliesSavedName();
 void wmLifecycleRegistersEnabledConnectorAndKeepsDeviceFirst();
 void wmLifecycleCommitsOnlyOutsideBindingAndExcludedStates();
@@ -183,7 +208,7 @@ void clearReceived()
         frames.clear();
 }
 
-void join(const unsigned count = 4)
+void join(const unsigned count = 3)
 {
     enabledSlaves = count;
     run(400000);
@@ -211,18 +236,21 @@ void setUp()
 {
     timeUs = 0;
     masterDuration = replyDuration = 250;
-    enabledSlaves = 4;
+    enabledSlaves = 3;
     discoveryCount = 0;
     silentSlave = failingDownlink = -1;
     for (auto &tx : air)
         tx = {};
     for (unsigned i = 0; i < 5; ++i)
     {
+        slaves[i] = EspNowSlaveLink{};
         pollCount[i] = lastPollTime[i] = maxPollGap[i] = 0;
         lastPoll[i] = lastReply[i] = {};
         slaves[i].reset(Uid, SlaveMacs[i], 999, timeUs);
     }
     master.reset(Uid, MasterMac, 123, timeUs);
+    master.setControlAllowed(false);
+    master.setControlOnly(false);
     master.setChannels(rcFrame(), true);
     clearReceived();
 }
@@ -235,10 +263,10 @@ void test_discovery_and_registered_traffic_use_distinct_destinations()
 {
     join();
     bool slots[4]{};
-    for (unsigned i = 0; i < 4; ++i)
+    for (unsigned i = 0; i < 3; ++i)
     {
         const uint8_t slot = slaves[i].assignedSlot();
-        TEST_ASSERT_LESS_THAN_UINT8(4, slot);
+        TEST_ASSERT_LESS_THAN_UINT8(3, slot);
         TEST_ASSERT_FALSE(slots[slot]);
         slots[slot] = true;
         TEST_ASSERT_TRUE(pollCount[i] > 0);
@@ -259,7 +287,7 @@ void test_slow_downlink_retries_extend_cycle_without_overlapping_transmissions()
     join();
     masterDuration = 12000;
     run(240000);
-    for (unsigned i = 0; i < 4; ++i)
+    for (unsigned i = 0; i < 3; ++i)
     {
         TEST_ASSERT_TRUE(maxPollGap[i] > EspNowProtocol::CycleUs);
         TEST_ASSERT_TRUE(slaves[i].connected(timeUs));
@@ -271,7 +299,7 @@ void test_slow_reply_retries_extend_cycle_and_are_accepted()
     join();
     replyDuration = 12000;
     run(240000);
-    for (unsigned i = 0; i < 4; ++i)
+    for (unsigned i = 0; i < 3; ++i)
     {
         TEST_ASSERT_TRUE(maxPollGap[i] > EspNowProtocol::CycleUs);
         TEST_ASSERT_TRUE(slaves[i].connected(timeUs));
@@ -364,17 +392,17 @@ void test_uid_source_and_duplicate_filtering()
     TEST_ASSERT_FALSE(master.receive(SlaveMacs[0], reply.data.data(), reply.size, timeUs));
 }
 
-void test_addressed_parameters_and_aliased_replies_for_all_four_slaves()
+void test_addressed_parameters_and_aliased_replies_for_all_three_slaves()
 {
     join();
-    for (unsigned selected = 0; selected < 4; ++selected)
+    for (unsigned selected = 0; selected < 3; ++selected)
     {
         clearReceived();
         const uint8_t address = EspNowProtocol::slaveAddress(slaves[selected].assignedSlot());
         enqueue(master, extended(CRSF_FRAMETYPE_PARAMETER_READ, address, CRSF_ADDRESS_RADIO_TRANSMITTER));
         enqueue(slaves[selected], extended(CRSF_FRAMETYPE_PARAMETER_SETTINGS_ENTRY, CRSF_ADDRESS_RADIO_TRANSMITTER, CRSF_ADDRESS_CRSF_RECEIVER));
         run(30000);
-        for (unsigned i = 0; i < 4; ++i)
+        for (unsigned i = 0; i < 3; ++i)
         {
             TEST_ASSERT_EQUAL_UINT(i == selected ? 1 : 0, countFrames(i + 1, CRSF_FRAMETYPE_PARAMETER_READ));
             for (const auto &frame : received[i + 1])
@@ -392,7 +420,7 @@ void test_rc_and_maximum_crsf_frame_reach_every_peer_once()
     const auto frame = extended(CRSF_FRAMETYPE_DEVICE_INFO, 0, 0xea, CRSF_MAX_PACKET_LEN);
     enqueue(master, frame);
     run(30000);
-    for (unsigned i = 1; i <= 4; ++i)
+    for (unsigned i = 1; i <= 3; ++i)
     {
         TEST_ASSERT_TRUE(countFrames(i, CRSF_FRAMETYPE_RC_CHANNELS_PACKED) > 0);
         TEST_ASSERT_EQUAL_UINT(1, countFrames(i, CRSF_FRAMETYPE_DEVICE_INFO));
@@ -420,7 +448,7 @@ void test_relay_preserves_original_sender_slot_without_echo()
     TEST_ASSERT_EQUAL_UINT8(0xc8, incoming.data[4]); // Custom origins do not identify ESP-NOW slots.
     TEST_ASSERT_TRUE(master.enqueue(incoming.data.data(), incoming.size, incoming.sourceSlot));
     run(30000);
-    for (unsigned i = 0; i < 4; ++i)
+    for (unsigned i = 0; i < 3; ++i)
         TEST_ASSERT_EQUAL_UINT(i == sender ? 0 : 1, countFrames(i + 1, CRSF_FRAMETYPE_COMMAND));
 }
 
@@ -431,11 +459,11 @@ void test_failed_peer_retains_its_messages_without_duplicates_for_other_peers()
     enqueue(master, extended(CRSF_FRAMETYPE_DEVICE_PING, 0, 0xea));
     run(100000);
     TEST_ASSERT_EQUAL_UINT(0, countFrames(1, CRSF_FRAMETYPE_DEVICE_PING));
-    for (unsigned i = 2; i <= 4; ++i)
+    for (unsigned i = 2; i <= 3; ++i)
         TEST_ASSERT_EQUAL_UINT(1, countFrames(i, CRSF_FRAMETYPE_DEVICE_PING));
     failingDownlink = -1;
     run(100000);
-    for (unsigned i = 1; i <= 4; ++i)
+    for (unsigned i = 1; i <= 3; ++i)
         TEST_ASSERT_EQUAL_UINT(1, countFrames(i, CRSF_FRAMETYPE_DEVICE_PING));
     TEST_ASSERT_TRUE(master.errors() > 0);
 }
@@ -484,12 +512,13 @@ void test_master_drops_rc_frames_from_slave_replies()
     telemetry.data[1] = 12;
     telemetry.data[2] = CRSF_FRAMETYPE_LINK_STATISTICS;
     EspNowProtocol::updateCrc(telemetry);
-    enqueue(slaves[0], rcFrame());
+    const auto rc = rcFrame();
+    TEST_ASSERT_FALSE(slaves[0].enqueue(rc.data.data(), rc.size));
     enqueue(slaves[0], telemetry);
     run(30000);
     TEST_ASSERT_EQUAL_UINT(0, countFrames(0, CRSF_FRAMETYPE_RC_CHANNELS_PACKED));
     TEST_ASSERT_EQUAL_UINT(1, countFrames(0, CRSF_FRAMETYPE_LINK_STATISTICS));
-    TEST_ASSERT_EQUAL_UINT32(1, master.errors());
+    TEST_ASSERT_EQUAL_UINT32(0, master.errors());
 }
 
 void test_removed_peer_releases_pending_queue_recipients()
@@ -734,7 +763,7 @@ void test_latest_local_channels_are_delivered_to_every_peer_without_backlog()
         master.setChannels(channels, true);
     }
     run(30000);
-    for (unsigned i = 1; i <= 4; ++i)
+    for (unsigned i = 1; i <= 3; ++i)
     {
         TEST_ASSERT_TRUE(received[i].size() >= 2);
         for (const auto &frame : received[i])
@@ -753,7 +782,7 @@ void test_routed_rc_cannot_replace_local_channels_or_fill_message_queue()
     enqueue(master, extended(CRSF_FRAMETYPE_DEVICE_PING, 0, 0xea));
     run(30000);
     const auto channels = rcFrame();
-    for (unsigned i = 1; i <= 4; ++i)
+    for (unsigned i = 1; i <= 3; ++i)
     {
         TEST_ASSERT_TRUE(countFrames(i, CRSF_FRAMETYPE_RC_CHANNELS_PACKED) > 0);
         TEST_ASSERT_EQUAL_UINT(1, countFrames(i, CRSF_FRAMETYPE_DEVICE_PING));
@@ -768,9 +797,11 @@ void test_fifth_slave_cannot_displace_registered_peers()
     join();
     enabledSlaves = 5;
     run(400000);
+    TEST_ASSERT_EQUAL_UINT8(EspNowProtocol::NoSlot, slaves[3].assignedSlot());
+    TEST_ASSERT_FALSE(slaves[3].connected(timeUs));
     TEST_ASSERT_EQUAL_UINT8(EspNowProtocol::NoSlot, slaves[4].assignedSlot());
     TEST_ASSERT_FALSE(slaves[4].connected(timeUs));
-    for (unsigned i = 0; i < 4; ++i)
+    for (unsigned i = 0; i < 3; ++i)
         TEST_ASSERT_EQUAL_UINT8_ARRAY(SlaveMacs[i].data(), master.peerMac(slaves[i].assignedSlot()).data(), 6);
 }
 
@@ -813,7 +844,7 @@ void test_micros_wrap_does_not_break_discovery_or_unicast()
     for (unsigned i = 0; i < 5; ++i)
         slaves[i].reset(Uid, SlaveMacs[i], 999, timeUs);
     join();
-    for (unsigned i = 0; i < 4; ++i)
+    for (unsigned i = 0; i < 3; ++i)
         TEST_ASSERT_TRUE(slaves[i].connected(timeUs));
     TEST_ASSERT_EQUAL_UINT32(0, master.errors());
 }
@@ -884,9 +915,9 @@ void test_wrapped_queues_preserve_recipients_and_slave_telemetry()
 void test_packet_codec_preserves_cycle_wire_format_and_decodes_payload_view()
 {
     const uint8_t expected[] = {
-        'E', 'N', 5, 1, 1, 2, 3, 4, 5, 6, 0x12, 0x34, 0x56, 0x78, 0xcd, 0xab, 1, 3, 0xff, 0x20};
+        'E', 'N', 6, 1, 1, 2, 3, 4, 5, 6, 0x12, 0x34, 0x56, 0x78, 0xcd, 0xab, 1, 2, 0xff, 0x20};
     EspNowProtocol::Packet packet;
-    EspNowProtocol::writeMasterHeader(packet, Uid, 0x78563412, 0xabcd, 0x20ff, 3);
+    EspNowProtocol::writeMasterHeader(packet, Uid, 0x78563412, 0xabcd, 0x20ff, 2);
     TEST_ASSERT_EQUAL_UINT(sizeof(expected), packet.size);
     TEST_ASSERT_EQUAL_UINT8_ARRAY(expected, packet.data.data(), sizeof(expected));
     const auto channels = rcFrame();
@@ -899,7 +930,7 @@ void test_packet_codec_preserves_cycle_wire_format_and_decodes_payload_view()
     TEST_ASSERT_EQUAL_HEX16(0xabcd, decoded.sequence);
     TEST_ASSERT_TRUE(decoded.channelsValid);
     TEST_ASSERT_EQUAL_HEX16(0x20ff, decoded.channelMask);
-    TEST_ASSERT_EQUAL_UINT8(3, decoded.slot);
+    TEST_ASSERT_EQUAL_UINT8(2, decoded.slot);
     TEST_ASSERT_EQUAL_UINT(channels.size, decoded.frames.size());
     TEST_ASSERT_EQUAL_PTR(packet.data.data() + sizeof(expected), decoded.frames.data());
     TEST_ASSERT_EQUAL_UINT8_ARRAY(channels.data.data(), decoded.frames.data(), channels.size);
@@ -915,7 +946,7 @@ void test_packet_codec_preserves_cycle_wire_format_and_decodes_payload_view()
 void test_packet_codec_preserves_reply_wire_format_and_validates_join()
 {
     const uint8_t expected[] = {
-        'E', 'N', 5, 2, 1, 2, 3, 4, 5, 6, 0x12, 0x34, 0x56, 0x78, 0xcd, 0xab, 0,
+        'E', 'N', 6, 2, 1, 2, 3, 4, 5, 6, 0x12, 0x34, 0x56, 0x78, 0xcd, 0xab, 0,
         2, 0, 0, 0, 0, 10, 2};
     EspNowProtocol::Packet packet;
     EspNowProtocol::writeSlaveHeader(packet, Uid, 0x78563412, 0xabcd, false, MasterMac, 2);
@@ -952,7 +983,7 @@ void test_packet_decoder_rejects_invalid_envelopes_without_replacing_output()
     EspNowProtocol::writeMasterHeader(packet, Uid, 123, 19, 0xffff, EspNowProtocol::NoSlot);
     EspNowProtocol::PacketView decoded;
     TEST_ASSERT_TRUE(EspNowProtocol::decodePacket(MasterMac, Span<const uint8_t>{packet.data.data(), packet.size}, Uid, SlaveMacs[0], decoded));
-    packet.data[2] = 4;
+    packet.data[2] = 5;
     TEST_ASSERT_FALSE(EspNowProtocol::decodePacket(MasterMac, Span<const uint8_t>{packet.data.data(), packet.size}, Uid, SlaveMacs[0], decoded));
     packet.data[2] = EspNowProtocol::Version;
     TEST_ASSERT_FALSE(EspNowProtocol::decodePacket(MasterMac, Span<const uint8_t>{}, Uid, SlaveMacs[0], decoded));
@@ -973,6 +1004,28 @@ void test_packet_decoder_rejects_invalid_envelopes_without_replacing_output()
     TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(EspNowProtocol::Kind::Discovery), static_cast<uint8_t>(decoded.kind));
     TEST_ASSERT_EQUAL_UINT16(19, decoded.sequence);
     TEST_ASSERT_EQUAL_UINT(0, decoded.frames.size());
+}
+
+void test_packet_decoder_accepts_only_en_v6_version()
+{
+    EspNowProtocol::Packet packet;
+    EspNowProtocol::writeMasterHeader(packet, Uid, 123, 19, 0xffff, EspNowProtocol::NoSlot);
+    EspNowProtocol::PacketView decoded;
+    const Span<const uint8_t> bytes{packet.data.data(), packet.size};
+
+    TEST_ASSERT_TRUE(EspNowProtocol::decodePacket(MasterMac, bytes, Uid, SlaveMacs[0], decoded));
+    for (uint8_t version = 1; version <= 5; ++version)
+    {
+        packet.data[2] = version;
+        TEST_ASSERT_FALSE(EspNowProtocol::decodePacket(
+            MasterMac, Span<const uint8_t>{packet.data.data(), packet.size}, Uid, SlaveMacs[0], decoded));
+    }
+
+    packet.data[0] = 'T';
+    packet.data[1] = 'N';
+    packet.data[2] = 1;
+    TEST_ASSERT_FALSE(EspNowProtocol::decodePacket(
+        MasterMac, Span<const uint8_t>{packet.data.data(), packet.size}, Uid, SlaveMacs[0], decoded));
 }
 
 void test_packet_decoder_requires_rc_first_and_checks_all_crsf_frames()
@@ -1071,6 +1124,7 @@ void test_event_queue_round_trips_and_keeps_room_for_send_completion()
     std::array<uint8_t, EspNowProtocol::MaxPacketSize> packet;
     packet.fill(0x5a);
     events.pushFrame(frame.data.data(), frame.size);
+    events.pushControlFrame(0xabcdef12, frame.data.data(), frame.size);
     events.pushReceived(SlaveMacs[1].data(), 0x12345678, packet.data(), packet.size());
     events.pushReceived(SlaveMacs[1].data(), 0, packet.data(), packet.size() + 1);
     TEST_ASSERT_EQUAL_UINT32(1, events.dropped());
@@ -1078,6 +1132,11 @@ void test_event_queue_round_trips_and_keeps_room_for_send_completion()
     EspNowEvents::Event event;
     TEST_ASSERT_TRUE(events.pop(event));
     TEST_ASSERT_TRUE(event.type == EspNowEvents::Type::Frame);
+    TEST_ASSERT_EQUAL_UINT8(frame.size, event.size);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(frame.data.data(), event.data.data(), frame.size);
+    TEST_ASSERT_TRUE(events.pop(event));
+    TEST_ASSERT_TRUE(event.type == EspNowEvents::Type::ControlFrame);
+    TEST_ASSERT_EQUAL_UINT32(0xabcdef12, event.time);
     TEST_ASSERT_EQUAL_UINT8(frame.size, event.size);
     TEST_ASSERT_EQUAL_UINT8_ARRAY(frame.data.data(), event.data.data(), frame.size);
     TEST_ASSERT_TRUE(events.pop(event));
@@ -1225,6 +1284,600 @@ void test_radio_pins_select_ota_or_hf_free_slave_without_optional_pins()
                           static_cast<int>(classifyRxRadioPins({{0, 1, 2, 3, 4}}, {{5, 6}}, {7, 8})));
 }
 
+void test_discovery_capabilities_and_eligibility()
+{
+    using namespace EspNowProtocol;
+    for (const bool allowed : {false, true})
+        for (const bool only : {false, true})
+        {
+            EspNowMasterLink source;
+            source.setControlAllowed(allowed);
+            source.setControlOnly(only);
+            source.reset(::Uid, MasterMac, 123, 0);
+            Packet packet;
+            TEST_ASSERT_FALSE(source.tick(ReplyTimeoutUs, packet));
+            TEST_ASSERT_FALSE(source.tick(ReplyTimeoutUs, packet));
+            TEST_ASSERT_TRUE(source.tick(ReplyTimeoutUs, packet));
+            PacketView decoded;
+            TEST_ASSERT_TRUE(decodePacket(MasterMac, {packet.data.data(), packet.size}, ::Uid, SlaveMacs[0], decoded));
+            TEST_ASSERT_EQUAL(allowed, decoded.controlAllowed);
+            TEST_ASSERT_EQUAL(only, decoded.controlOnly);
+            for (const auto role : {Role::Receiver, Role::Control})
+            {
+                EspNowSlaveLink slave(role);
+                slave.reset(::Uid, SlaveMacs[0], 456, 0);
+                const bool eligible = role == Role::Control ? allowed : !only;
+                TEST_ASSERT_EQUAL(eligible, slave.receive(MasterMac, packet.data.data(), packet.size, ReplyTimeoutUs));
+                TEST_ASSERT_EQUAL(eligible, slave.hasMaster(ReplyTimeoutUs));
+                Packet joinPacket;
+                writeSlaveHeader(joinPacket, ::Uid, 123, decoded.sequence, false, MasterMac, NoSlot, role);
+                TEST_ASSERT_EQUAL(eligible, source.receive(SlaveMacs[role == Role::Control ? 1 : 0], joinPacket.data.data(), joinPacket.size, ReplyTimeoutUs));
+            }
+            packet.data[16] |= 0x10;
+            TEST_ASSERT_FALSE(decodePacket(MasterMac, {packet.data.data(), packet.size}, ::Uid, SlaveMacs[0], decoded));
+        }
+
+    Packet packet;
+    PacketView decoded;
+    writeMasterHeader(packet, ::Uid, 123, 1, 0, ControlSlot);
+    packet.data[16] |= 4;
+    TEST_ASSERT_FALSE(decodePacket(MasterMac, {packet.data.data(), packet.size}, ::Uid, SlaveMacs[0], decoded));
+    writeSlaveHeader(packet, ::Uid, 123, 1, false, MasterMac, NoSlot);
+    packet.data[16] |= 8;
+    TEST_ASSERT_FALSE(decodePacket(SlaveMacs[0], {packet.data.data(), packet.size}, ::Uid, MasterMac, decoded));
+}
+
+void test_discovery_rejection_leaves_other_master_available()
+{
+    using namespace EspNowProtocol;
+    const Mac otherMaster = {{2, 0, 0, 0, 0, 11}};
+    for (const auto role : {Role::Receiver, Role::Control})
+    {
+        EspNowSlaveLink slave(role);
+        slave.reset(::Uid, SlaveMacs[0], 456, 0);
+        Packet rejected, eligible;
+        writeMasterHeader(rejected, ::Uid, 123, 1, 0, NoSlot,
+                          role == Role::Receiver, role == Role::Receiver);
+        writeMasterHeader(eligible, ::Uid, 124, 1, 0, NoSlot,
+                          role == Role::Control, role == Role::Control);
+        TEST_ASSERT_FALSE(slave.receive(MasterMac, rejected.data.data(), rejected.size, 100));
+        TEST_ASSERT_EQUAL_UINT8_ARRAY(EmptyMac.data(), slave.masterMac().data(), 6);
+        TEST_ASSERT_TRUE(slave.receive(otherMaster, eligible.data.data(), eligible.size, 101));
+        TEST_ASSERT_EQUAL_UINT8_ARRAY(otherMaster.data(), slave.masterMac().data(), 6);
+    }
+}
+
+void test_master_discard_outgoing_preserves_new_frames_during_send()
+{
+    using namespace EspNowProtocol;
+    slaves[3] = EspNowSlaveLink(Role::Control);
+    slaves[3].reset(::Uid, SlaveMacs[3], 999, timeUs);
+    master.setControlAllowed(true);
+    join(4);
+    const auto oldFrame = extended(CRSF_FRAMETYPE_DEVICE_INFO, CRSF_ADDRESS_RADIO_TRANSMITTER, CRSF_ADDRESS_CRSF_RECEIVER);
+    const auto newFrame = extended(CRSF_FRAMETYPE_COMMAND, CRSF_ADDRESS_RADIO_TRANSMITTER, CRSF_ADDRESS_CRSF_RECEIVER);
+    for (const bool failed : {false, true})
+    {
+        failingDownlink = failed ? 3 : -1;
+        enqueue(master, oldFrame);
+        for (unsigned i = 0; i < 5000 && !(air[0].active && air[0].packet.destination == SlaveMacs[3]); ++i)
+            step();
+        TEST_ASSERT_TRUE(air[0].active);
+        master.discardOutgoing();
+        enqueue(master, newFrame);
+        run(1000);
+        failingDownlink = -1;
+        run(30000);
+        TEST_ASSERT_EQUAL_UINT(1, countFrames(4, CRSF_FRAMETYPE_COMMAND));
+        const unsigned oldCount = countFrames(4, CRSF_FRAMETYPE_DEVICE_INFO);
+        run(30000);
+        TEST_ASSERT_EQUAL_UINT(oldCount, countFrames(4, CRSF_FRAMETYPE_DEVICE_INFO));
+        clearReceived();
+    }
+    failingDownlink = -1;
+    enqueue(master, oldFrame);
+    master.discardOutgoing();
+    run(30000);
+    TEST_ASSERT_EQUAL_UINT(0, countFrames(4, CRSF_FRAMETYPE_DEVICE_INFO));
+}
+
+void test_control_only_master_connects_control_and_can_change_policy()
+{
+    using namespace EspNowProtocol;
+    slaves[3] = EspNowSlaveLink(Role::Control);
+    slaves[3].reset(::Uid, SlaveMacs[3], 999, timeUs);
+    master.setControlAllowed(true);
+    master.setControlOnly(true);
+    join(4);
+    TEST_ASSERT_TRUE(slaves[3].connected(timeUs));
+    for (unsigned i = 0; i < ControlSlot; ++i)
+    {
+        TEST_ASSERT_FALSE(slaves[i].hasMaster(timeUs));
+        TEST_ASSERT_TRUE(master.peerMac(i) == EmptyMac);
+    }
+    master.setControlOnly(false);
+    run(400000);
+    for (unsigned i = 0; i < ControlSlot; ++i)
+        TEST_ASSERT_TRUE(master.peerMac(i) != EmptyMac);
+    master.setControlOnly(true);
+    for (unsigned i = 0; i < ControlSlot; ++i)
+        TEST_ASSERT_TRUE(master.peerMac(i) == EmptyMac);
+    TEST_ASSERT_EQUAL_UINT8(ControlSlot, master.controlSlot());
+}
+
+void test_occupied_control_slot_advertises_unavailable_until_peer_expires()
+{
+    using namespace EspNowProtocol;
+    const Mac otherMaster = {{2, 0, 0, 0, 0, 11}};
+    slaves[3] = EspNowSlaveLink(Role::Control);
+    slaves[3].reset(::Uid, SlaveMacs[3], 999, timeUs);
+    master.setControlAllowed(true);
+    join(4);
+    TEST_ASSERT_TRUE(slaves[3].connected(timeUs));
+
+    EspNowSlaveLink secondBridge(Role::Control);
+    secondBridge.reset(::Uid, SlaveMacs[4], 456, timeUs);
+    unsigned occupiedAdvertisements = 0;
+    const uint32_t start = timeUs;
+    while (uint32_t(timeUs - start) < PeerTimeoutUs + 50000)
+    {
+        step();
+        if (air[0].active && air[0].started + 25 == timeUs && air[0].packet.destination == ::Broadcast)
+        {
+            const auto &advert = air[0].packet;
+            PacketView decoded;
+            TEST_ASSERT_TRUE(decodePacket(MasterMac, {advert.data.data(), advert.size}, ::Uid, SlaveMacs[4], decoded));
+            TEST_ASSERT_FALSE(decoded.controlAllowed);
+            TEST_ASSERT_FALSE(secondBridge.receive(MasterMac, advert.data.data(), advert.size, timeUs));
+            ++occupiedAdvertisements;
+        }
+    }
+    TEST_ASSERT_TRUE(occupiedAdvertisements > 1);
+    TEST_ASSERT_FALSE(secondBridge.hasMaster(timeUs));
+    TEST_ASSERT_TRUE(slaves[3].connected(timeUs));
+    TEST_ASSERT_EQUAL_UINT8(ControlSlot, master.controlSlot());
+
+    EspNowMasterLink availableMaster;
+    availableMaster.setControlAllowed(true);
+    availableMaster.setControlOnly(true);
+    availableMaster.reset(::Uid, otherMaster, 124, timeUs);
+    Packet packet;
+    for (unsigned i = 0; i < 20000 && !secondBridge.connected(timeUs); ++i)
+    {
+        step();
+        if (air[0].active && air[0].started + 25 == timeUs && air[0].packet.destination == ::Broadcast)
+            TEST_ASSERT_FALSE(secondBridge.receive(MasterMac, air[0].packet.data.data(), air[0].packet.size, timeUs));
+        if (availableMaster.tick(timeUs, packet))
+        {
+            TEST_ASSERT_TRUE(secondBridge.receive(otherMaster, packet.data.data(), packet.size, timeUs));
+            availableMaster.sent(timeUs, true);
+        }
+        if (secondBridge.tick(timeUs, packet))
+        {
+            TEST_ASSERT_TRUE(availableMaster.receive(SlaveMacs[4], packet.data.data(), packet.size, timeUs));
+            secondBridge.sent(timeUs, true);
+        }
+    }
+    TEST_ASSERT_TRUE(secondBridge.connected(timeUs));
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(otherMaster.data(), secondBridge.masterMac().data(), 6);
+    TEST_ASSERT_EQUAL_UINT8(ControlSlot, availableMaster.controlSlot());
+    TEST_ASSERT_TRUE(slaves[3].connected(timeUs));
+
+    silentSlave = 3;
+    run(PeerTimeoutUs + 50000);
+    TEST_ASSERT_EQUAL_UINT8(NoSlot, master.controlSlot());
+    for (unsigned i = 0; i < 5000 && !(air[0].active && air[0].packet.destination == ::Broadcast); ++i)
+        step();
+    TEST_ASSERT_TRUE(air[0].active);
+    TEST_ASSERT_TRUE(air[0].packet.destination == ::Broadcast);
+    PacketView decoded;
+    TEST_ASSERT_TRUE(decodePacket(MasterMac, {air[0].packet.data.data(), air[0].packet.size}, ::Uid, SlaveMacs[4], decoded));
+    TEST_ASSERT_TRUE(decoded.controlAllowed);
+}
+
+void test_control_only_bridge_transfers_and_discards_stale_replies_on_reconnect()
+{
+    using namespace EspNowProtocol;
+    slaves[3] = EspNowSlaveLink(Role::Control);
+    slaves[3].reset(::Uid, SlaveMacs[3], 999, timeUs);
+    master.setControlAllowed(true);
+    master.setControlOnly(true);
+    master.setChannels({}, false);
+    join(4);
+    TEST_ASSERT_TRUE(slaves[3].connected(timeUs));
+
+    auto rc = rcFrame();
+    ++rc.data[3];
+    updateCrc(rc);
+    enqueue(slaves[3], rc);
+#if defined(WMEXTENSION) && defined(WMCRSF_CHAN_EXT)
+    auto extra = rc;
+    extra.data[2] = CRSF_FRAMETYPE_RC_CHANNELS_EXTENDED;
+    updateCrc(extra);
+    enqueue(slaves[3], extra);
+#endif
+    const auto telemetry = extended(CRSF_FRAMETYPE_LINK_STATISTICS, 0, 0);
+    const auto config = extended(CRSF_FRAMETYPE_PARAMETER_SETTINGS_ENTRY, CRSF_ADDRESS_RADIO_TRANSMITTER, CRSF_ADDRESS_CRSF_RECEIVER);
+    enqueue(master, telemetry);
+    enqueue(master, config);
+    run(50000);
+    TEST_ASSERT_EQUAL_UINT(1, countFrames(0, CRSF_FRAMETYPE_RC_CHANNELS_PACKED));
+#if defined(WMEXTENSION) && defined(WMCRSF_CHAN_EXT)
+    TEST_ASSERT_EQUAL_UINT(1, countFrames(0, CRSF_FRAMETYPE_RC_CHANNELS_EXTENDED));
+#endif
+    TEST_ASSERT_EQUAL_UINT(1, countFrames(4, CRSF_FRAMETYPE_LINK_STATISTICS));
+    TEST_ASSERT_EQUAL_UINT(1, countFrames(4, CRSF_FRAMETYPE_PARAMETER_SETTINGS_ENTRY));
+    for (const auto &frame : received[0])
+    {
+        if (frame.data[2] == CRSF_FRAMETYPE_RC_CHANNELS_PACKED)
+            TEST_ASSERT_EQUAL_UINT8_ARRAY(rc.data.data(), frame.data.data(), rc.size);
+#if defined(WMEXTENSION) && defined(WMCRSF_CHAN_EXT)
+        if (frame.data[2] == CRSF_FRAMETYPE_RC_CHANNELS_EXTENDED)
+            TEST_ASSERT_EQUAL_UINT8_ARRAY(extra.data.data(), frame.data.data(), extra.size);
+#endif
+    }
+
+    clearReceived();
+    silentSlave = 3;
+    enqueue(master, config);
+    master.discardOutgoing();
+    run(PeerTimeoutUs + 50000);
+    TEST_ASSERT_EQUAL_UINT8(NoSlot, master.controlSlot());
+    silentSlave = -1;
+    run(400000);
+    TEST_ASSERT_TRUE(slaves[3].connected(timeUs));
+    TEST_ASSERT_EQUAL_UINT(0, countFrames(4, CRSF_FRAMETYPE_PARAMETER_SETTINGS_ENTRY));
+    enqueue(master, config);
+    run(50000);
+    TEST_ASSERT_EQUAL_UINT(1, countFrames(4, CRSF_FRAMETYPE_PARAMETER_SETTINGS_ENTRY));
+}
+
+void test_control_reserved_slot_works_without_hf_and_receives_telemetry()
+{
+    using namespace EspNowProtocol;
+    slaves[3] = EspNowSlaveLink(Role::Control);
+    slaves[3].reset(::Uid, SlaveMacs[3], 999, timeUs);
+    master.setControlAllowed(true);
+    master.setChannels({}, false);
+    const uint32_t generation = master.controlGeneration();
+    join(4);
+    TEST_ASSERT_EQUAL_UINT8(ControlSlot, master.controlSlot());
+    TEST_ASSERT_EQUAL_UINT8(ControlSlot, slaves[3].assignedSlot());
+    TEST_ASSERT_TRUE(slaves[3].connected(timeUs));
+    TEST_ASSERT_FALSE(slaves[0].connected(timeUs));
+    TEST_ASSERT_EQUAL_UINT32(generation + 1, master.controlGeneration());
+    for (unsigned i = 0; i < 3; ++i)
+        TEST_ASSERT_TRUE(master.peerMac(i) != EmptyMac);
+
+    Frame telemetry;
+    telemetry.size = 14;
+    telemetry.data[0] = CRSF_SYNC_BYTE;
+    telemetry.data[1] = 12;
+    telemetry.data[2] = CRSF_FRAMETYPE_LINK_STATISTICS;
+    updateCrc(telemetry);
+    enqueue(master, telemetry);
+    run(40000);
+    TEST_ASSERT_EQUAL_UINT(1, countFrames(4, CRSF_FRAMETYPE_LINK_STATISTICS));
+    TEST_ASSERT_EQUAL_UINT(0, countFrames(1, CRSF_FRAMETYPE_LINK_STATISTICS));
+    TEST_ASSERT_EQUAL_UINT32(generation + 1, master.controlGeneration());
+}
+
+void test_control_latest_rc_and_large_commands_do_not_starve()
+{
+    using namespace EspNowProtocol;
+    slaves[3] = EspNowSlaveLink(Role::Control);
+    slaves[3].reset(::Uid, SlaveMacs[3], 999, timeUs);
+    master.setControlAllowed(true);
+    join(4);
+    TEST_ASSERT_EQUAL_UINT8(ControlSlot, master.controlSlot());
+    TEST_ASSERT_EQUAL_UINT8(ControlSlot, slaves[3].assignedSlot());
+    TEST_ASSERT_TRUE(slaves[3].connected(timeUs));
+    TEST_ASSERT_TRUE(pollCount[3] > 0);
+    const auto command = extended(CRSF_FRAMETYPE_COMMAND, CRSF_ADDRESS_CRSF_RECEIVER,
+                                  CRSF_ADDRESS_CRSF_RECEIVER, CRSF_MAX_PACKET_LEN);
+    enqueue(slaves[3], command);
+    enqueue(slaves[3], command);
+    auto rc = rcFrame();
+    for (unsigned i = 0; i < 2500; ++i)
+    {
+        rc.data[3] = i;
+        updateCrc(rc);
+        enqueue(slaves[3], rc);
+        step();
+    }
+    TEST_ASSERT_EQUAL_UINT(2, countFrames(0, CRSF_FRAMETYPE_COMMAND));
+    TEST_ASSERT_TRUE(countFrames(0, CRSF_FRAMETYPE_RC_CHANNELS_PACKED) > 0);
+    for (const auto &frame : received[0])
+    {
+        TEST_ASSERT_EQUAL_UINT8(ControlSlot, frame.sourceSlot);
+        if (frame.data[2] == CRSF_FRAMETYPE_COMMAND)
+            TEST_ASSERT_EQUAL_UINT8_ARRAY(command.data.data(), frame.data.data(), command.size);
+    }
+    run(30000);
+    bool latest = false;
+    for (const auto &frame : received[0])
+        if (frame.data[2] == CRSF_FRAMETYPE_RC_CHANNELS_PACKED &&
+            std::memcmp(frame.data.data(), rc.data.data(), rc.size) == 0)
+            latest = true;
+    TEST_ASSERT_TRUE(latest);
+}
+
+void test_control_polls_do_not_echo_master_rc()
+{
+    using namespace EspNowProtocol;
+    slaves[3] = EspNowSlaveLink(Role::Control);
+    slaves[3].reset(::Uid, SlaveMacs[3], 999, timeUs);
+    master.setControlAllowed(true);
+    join(4);
+    TEST_ASSERT_TRUE(slaves[3].connected(timeUs));
+
+    Frame telemetry;
+    telemetry.size = 14;
+    telemetry.data[0] = CRSF_SYNC_BYTE;
+    telemetry.data[1] = 12;
+    telemetry.data[2] = CRSF_FRAMETYPE_LINK_STATISTICS;
+    updateCrc(telemetry);
+    enqueue(master, telemetry);
+    enqueue(slaves[3], rcFrame());
+    run(40000);
+
+    TEST_ASSERT_TRUE(countFrames(1, CRSF_FRAMETYPE_RC_CHANNELS_PACKED) > 0);
+    TEST_ASSERT_EQUAL_UINT(0, countFrames(4, CRSF_FRAMETYPE_RC_CHANNELS_PACKED));
+    TEST_ASSERT_EQUAL_UINT(1, countFrames(4, CRSF_FRAMETYPE_LINK_STATISTICS));
+    TEST_ASSERT_TRUE(countFrames(0, CRSF_FRAMETYPE_RC_CHANNELS_PACKED) > 0);
+}
+
+void test_targeted_control_delivery_does_not_reach_receivers()
+{
+    using namespace EspNowProtocol;
+    const auto response = extended(CRSF_FRAMETYPE_PARAMETER_SETTINGS_ENTRY,
+                                   CRSF_ADDRESS_RADIO_TRANSMITTER, CRSF_ADDRESS_CRSF_RECEIVER);
+    TEST_ASSERT_FALSE(master.enqueueForControl(response.data.data(), response.size));
+    EspNowMasterLink masterWithoutControl;
+    masterWithoutControl.reset(::Uid, MasterMac, 123, timeUs);
+    TEST_ASSERT_FALSE(masterWithoutControl.enqueueForControl(response.data.data(), response.size));
+    slaves[3] = EspNowSlaveLink(Role::Control);
+    slaves[3].reset(::Uid, SlaveMacs[3], 999, timeUs);
+    master.setControlAllowed(true);
+    join(4);
+    TEST_ASSERT_TRUE(master.enqueueForControl(response.data.data(), response.size));
+    const auto rc = rcFrame();
+    TEST_ASSERT_FALSE(master.enqueueForControl(rc.data.data(), rc.size));
+    run(40000);
+    for (unsigned i = 1; i <= 3; ++i)
+        TEST_ASSERT_EQUAL_UINT(0, countFrames(i, CRSF_FRAMETYPE_PARAMETER_SETTINGS_ENTRY));
+    TEST_ASSERT_EQUAL_UINT(1, countFrames(4, CRSF_FRAMETYPE_PARAMETER_SETTINGS_ENTRY));
+    for (const auto &frame : received[4])
+        if (frame.data[2] == response.data[2])
+            TEST_ASSERT_EQUAL_UINT8_ARRAY(response.data.data(), frame.data.data(), response.size);
+    master.setControlAllowed(false);
+    TEST_ASSERT_FALSE(master.enqueueForControl(response.data.data(), response.size));
+}
+
+void test_control_disable_timeout_and_generation_invalidate_state()
+{
+    using namespace EspNowProtocol;
+    slaves[3] = EspNowSlaveLink(Role::Control);
+    slaves[3].reset(::Uid, SlaveMacs[3], 999, timeUs);
+    master.setControlAllowed(true);
+    join(4);
+    const uint32_t generation = master.controlGeneration();
+    const auto command = extended(CRSF_FRAMETYPE_COMMAND, 0, CRSF_ADDRESS_CRSF_RECEIVER);
+    enqueue(slaves[3], command);
+    slaves[3].discardOutgoing();
+    run(30000);
+    TEST_ASSERT_EQUAL_UINT(0, countFrames(0, CRSF_FRAMETYPE_COMMAND));
+
+    master.setControlAllowed(false);
+    TEST_ASSERT_EQUAL_UINT8(NoSlot, master.controlSlot());
+    silentSlave = 3;
+    run(RcTimeoutUs + 30000);
+    slaves[3].expire(timeUs);
+    TEST_ASSERT_FALSE(slaves[3].connected(timeUs));
+    master.setControlAllowed(true);
+    silentSlave = -1;
+    run(400000);
+    TEST_ASSERT_EQUAL_UINT8(ControlSlot, master.controlSlot());
+    TEST_ASSERT_EQUAL_UINT32(generation + 1, master.controlGeneration());
+    TEST_ASSERT_EQUAL_UINT(0, countFrames(0, CRSF_FRAMETYPE_COMMAND));
+    master.expire(timeUs + PeerTimeoutUs);
+    TEST_ASSERT_EQUAL_UINT8(NoSlot, master.controlSlot());
+    const uint32_t beforeReset = master.controlGeneration();
+    master.reset(::Uid, MasterMac, 124, timeUs);
+    TEST_ASSERT_EQUAL_UINT32(beforeReset + 1, master.controlGeneration());
+}
+
+void test_control_retries_deduplicate_both_directions()
+{
+    using namespace EspNowProtocol;
+    EspNowSlaveLink control(Role::Control);
+    control.reset(::Uid, SlaveMacs[3], 999, 0);
+    Packet packet;
+    writeMasterHeader(packet, ::Uid, 123, 1, 0, NoSlot, true);
+    TEST_ASSERT_TRUE(control.receive(MasterMac, packet.data.data(), packet.size, 100));
+    auto command = extended(CRSF_FRAMETYPE_COMMAND, CRSF_ADDRESS_CRSF_RECEIVER,
+                            CRSF_ADDRESS_CRSF_RECEIVER);
+    command.frameId = 42;
+    for (uint16_t sequence = 2; sequence <= 4; ++sequence)
+    {
+        writeMasterHeader(packet, ::Uid, 123, sequence, 0, ControlSlot);
+        TEST_ASSERT_TRUE(packet.appendIdentified(command));
+        TEST_ASSERT_TRUE(control.receive(MasterMac, packet.data.data(), packet.size, sequence * 100));
+        if (sequence == 3)
+            ++command.frameId;
+    }
+    Frame frame;
+    TEST_ASSERT_TRUE(control.popFrame(frame));
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(command.data.data(), frame.data.data(), command.size);
+    TEST_ASSERT_TRUE(control.popFrame(frame));
+    TEST_ASSERT_FALSE(control.popFrame(frame));
+
+    slaves[3] = EspNowSlaveLink(Role::Control);
+    slaves[3].reset(::Uid, SlaveMacs[3], 999, timeUs);
+    master.setControlAllowed(true);
+    join(4);
+    enqueue(slaves[3], command);
+    for (unsigned i = 0; i < 3000 && countFrames(0, CRSF_FRAMETYPE_COMMAND) == 0; ++i)
+        step();
+    TEST_ASSERT_EQUAL_UINT(1, countFrames(0, CRSF_FRAMETYPE_COMMAND));
+    const Packet previousReply = lastReply[3];
+    clearReceived();
+    for (unsigned i = 0; i < 3000 && !(air[0].active && air[0].packet.destination == SlaveMacs[3]); ++i)
+        step();
+    TEST_ASSERT_TRUE(air[0].active);
+    packet = previousReply;
+    packet.data[14] = air[0].packet.data[14];
+    packet.data[15] = air[0].packet.data[15];
+    TEST_ASSERT_TRUE(master.receive(SlaveMacs[3], packet.data.data(), packet.size, timeUs));
+    TEST_ASSERT_FALSE(master.popFrame(frame));
+}
+
+void test_control_rejoin_same_mac_advances_generation()
+{
+    using namespace EspNowProtocol;
+    slaves[3] = EspNowSlaveLink(Role::Control);
+    slaves[3].reset(::Uid, SlaveMacs[3], 999, timeUs);
+    master.setControlAllowed(true);
+    join(4);
+    const uint32_t generation = master.controlGeneration();
+    for (unsigned i = 0; i < 3000 && !(air[0].active && air[0].packet.destination == ::Broadcast); ++i)
+        step();
+    TEST_ASSERT_TRUE(air[0].active);
+    Packet joinPacket;
+    const uint16_t sequence = read16(air[0].packet.data.data() + 14);
+    writeSlaveHeader(joinPacket, ::Uid, 123, sequence, false, MasterMac, NoSlot, Role::Control);
+    TEST_ASSERT_TRUE(master.receive(SlaveMacs[3], joinPacket.data.data(), joinPacket.size, timeUs));
+    TEST_ASSERT_EQUAL_UINT32(generation + 1, master.controlGeneration());
+    TEST_ASSERT_EQUAL_UINT8(ControlSlot, master.controlSlot());
+}
+
+#if defined(WMEXTENSION) && defined(WMCRSF_CHAN_EXT)
+void test_control_prioritizes_both_rc_kinds_without_starving_commands()
+{
+    using namespace EspNowProtocol;
+    slaves[3] = EspNowSlaveLink(Role::Control);
+    slaves[3].reset(::Uid, SlaveMacs[3], 999, timeUs);
+    master.setControlAllowed(true);
+    join(4);
+    const auto command = extended(CRSF_FRAMETYPE_COMMAND, 0, 0xea, CRSF_MAX_PACKET_LEN);
+    enqueue(slaves[3], command);
+    auto packed = rcFrame();
+    auto extra = packed;
+    extra.data[2] = CRSF_FRAMETYPE_RC_CHANNELS_EXTENDED;
+    updateCrc(extra);
+    for (unsigned i = 0; i < 3000; ++i)
+    {
+        packed.data[3] = extra.data[3] = i;
+        updateCrc(packed);
+        updateCrc(extra);
+        enqueue(slaves[3], packed);
+        enqueue(slaves[3], extra);
+        step();
+    }
+    TEST_ASSERT_TRUE(countFrames(0, CRSF_FRAMETYPE_RC_CHANNELS_PACKED) > 0);
+    TEST_ASSERT_TRUE(countFrames(0, CRSF_FRAMETYPE_RC_CHANNELS_EXTENDED) > 0);
+    TEST_ASSERT_EQUAL_UINT(1, countFrames(0, CRSF_FRAMETYPE_COMMAND));
+}
+
+void test_extended_channels_are_latest_only_and_never_echoed_to_control()
+{
+    using namespace EspNowProtocol;
+    slaves[3] = EspNowSlaveLink(Role::Control);
+    slaves[3].reset(::Uid, SlaveMacs[3], 999, timeUs);
+    master.setControlAllowed(true);
+    join(4);
+    auto extra = rcFrame();
+    extra.data[2] = CRSF_FRAMETYPE_RC_CHANNELS_EXTENDED;
+    for (unsigned i = 0; i < 10; ++i)
+    {
+        extra.data[3] = i;
+        updateCrc(extra);
+        TEST_ASSERT_TRUE(master.setExtendedChannels(extra, true));
+    }
+    TEST_ASSERT_FALSE(master.enqueue(extra.data.data(), extra.size));
+    const auto command = extended(CRSF_FRAMETYPE_COMMAND, CRSF_ADDRESS_BROADCAST, 0xea, CRSF_MAX_PACKET_LEN);
+    enqueue(master, command);
+    run(40000);
+    for (unsigned i = 1; i <= 3; ++i)
+    {
+        TEST_ASSERT_TRUE(countFrames(i, CRSF_FRAMETYPE_RC_CHANNELS_EXTENDED) > 0);
+        TEST_ASSERT_EQUAL_UINT(1, countFrames(i, CRSF_FRAMETYPE_COMMAND));
+        for (const auto &frame : received[i])
+            if (frame.data[2] == CRSF_FRAMETYPE_RC_CHANNELS_EXTENDED)
+                TEST_ASSERT_EQUAL_UINT8_ARRAY(extra.data.data(), frame.data.data(), extra.size);
+    }
+    TEST_ASSERT_EQUAL_UINT(0, countFrames(4, CRSF_FRAMETYPE_RC_CHANNELS_EXTENDED));
+    TEST_ASSERT_TRUE(master.setExtendedChannels(extra, false));
+    clearReceived();
+    run(30000);
+    for (unsigned i = 1; i <= 3; ++i)
+        TEST_ASSERT_EQUAL_UINT(0, countFrames(i, CRSF_FRAMETYPE_RC_CHANNELS_EXTENDED));
+}
+
+void test_control_independent_rc_invalidation_keeps_other_cache_and_commands()
+{
+    using namespace EspNowProtocol;
+    for (const uint8_t invalidated : {uint8_t(CRSF_FRAMETYPE_RC_CHANNELS_PACKED),
+                                      uint8_t(CRSF_FRAMETYPE_RC_CHANNELS_EXTENDED)})
+    {
+        EspNowSlaveLink control(Role::Control);
+        control.reset(::Uid, SlaveMacs[3], 999, 0);
+        Packet poll, reply;
+        writeMasterHeader(poll, ::Uid, 123, 1, 0, NoSlot, true);
+        TEST_ASSERT_TRUE(control.receive(MasterMac, poll.data.data(), poll.size, 100));
+        writeMasterHeader(poll, ::Uid, 123, 2, 0, ControlSlot);
+        TEST_ASSERT_TRUE(control.receive(MasterMac, poll.data.data(), poll.size, 1000));
+        auto packed = rcFrame();
+        auto extra = packed;
+        extra.data[2] = CRSF_FRAMETYPE_RC_CHANNELS_EXTENDED;
+        updateCrc(extra);
+        auto &oldRc = invalidated == CRSF_FRAMETYPE_RC_CHANNELS_PACKED ? packed : extra;
+        enqueue(control, oldRc);
+        const auto command = extended(CRSF_FRAMETYPE_COMMAND, 0, 0xea, CRSF_MAX_PACKET_LEN);
+        enqueue(control, command);
+        TEST_ASSERT_TRUE(control.tick(1200, reply));
+        packed.data[3] = 77;
+        extra.data[3] = 88;
+        updateCrc(packed);
+        updateCrc(extra);
+        enqueue(control, invalidated == CRSF_FRAMETYPE_RC_CHANNELS_PACKED ? extra : packed);
+        TEST_ASSERT_TRUE(control.discardControlChannels(invalidated));
+        enqueue(control, invalidated == CRSF_FRAMETYPE_RC_CHANNELS_PACKED ? packed : extra);
+        enqueue(control, command);
+        control.sent(1300, true);
+
+        unsigned packedCount = 0, extraCount = 0, commandCount = 0;
+        for (uint16_t sequence = 3; sequence <= 4; ++sequence)
+        {
+            const uint32_t now = sequence * 1000;
+            writeMasterHeader(poll, ::Uid, 123, sequence, 0, ControlSlot);
+            TEST_ASSERT_TRUE(control.receive(MasterMac, poll.data.data(), poll.size, now));
+            TEST_ASSERT_TRUE(control.tick(now + ReplyStartUs, reply));
+            PacketView decoded;
+            TEST_ASSERT_TRUE(decodePacket(SlaveMacs[3], Span<const uint8_t>{reply.data.data(), reply.size}, ::Uid, MasterMac, decoded));
+            forEachIdentifiedFrame(decoded.frames, [&](Frame &frame) {
+                if (frame.data[2] == CRSF_FRAMETYPE_RC_CHANNELS_PACKED)
+                {
+                    ++packedCount;
+                    TEST_ASSERT_EQUAL_UINT8_ARRAY(packed.data.data(), frame.data.data(), packed.size);
+                }
+                if (frame.data[2] == CRSF_FRAMETYPE_RC_CHANNELS_EXTENDED)
+                {
+                    ++extraCount;
+                    TEST_ASSERT_EQUAL_UINT8_ARRAY(extra.data.data(), frame.data.data(), extra.size);
+                }
+                if (frame.data[2] == CRSF_FRAMETYPE_COMMAND)
+                    ++commandCount;
+            });
+            control.sent(now + ReplyStartUs + 100, true);
+        }
+        TEST_ASSERT_EQUAL_UINT(1, packedCount);
+        TEST_ASSERT_EQUAL_UINT(1, extraCount);
+        TEST_ASSERT_EQUAL_UINT(1, commandCount);
+    }
+}
+#endif
+
 void test_partial_radio_pins_never_fall_back_to_espnow()
 {
     const std::array<int, 5> configured = {{0, 1, 2, 3, 4}};
@@ -1254,6 +1907,7 @@ int main()
     RUN_TEST(test_packet_codec_preserves_cycle_wire_format_and_decodes_payload_view);
     RUN_TEST(test_packet_codec_preserves_reply_wire_format_and_validates_join);
     RUN_TEST(test_packet_decoder_rejects_invalid_envelopes_without_replacing_output);
+    RUN_TEST(test_packet_decoder_accepts_only_en_v6_version);
     RUN_TEST(test_packet_decoder_requires_rc_first_and_checks_all_crsf_frames);
     RUN_TEST(test_slave_address_aliasing_rewrites_heartbeat_and_filters_other_slaves);
     RUN_TEST(test_slave_alias_keeps_both_command_checksums_valid);
@@ -1268,6 +1922,24 @@ int main()
     RUN_TEST(test_packet_append_rejects_invalid_frame_sizes_without_modifying_packet);
     RUN_TEST(test_master_does_not_send_when_rc_frame_cannot_be_appended);
     RUN_TEST(test_radio_pins_select_ota_or_hf_free_slave_without_optional_pins);
+    RUN_TEST(test_discovery_capabilities_and_eligibility);
+    RUN_TEST(test_discovery_rejection_leaves_other_master_available);
+    RUN_TEST(test_master_discard_outgoing_preserves_new_frames_during_send);
+    RUN_TEST(test_control_only_master_connects_control_and_can_change_policy);
+    RUN_TEST(test_occupied_control_slot_advertises_unavailable_until_peer_expires);
+    RUN_TEST(test_control_only_bridge_transfers_and_discards_stale_replies_on_reconnect);
+    RUN_TEST(test_control_reserved_slot_works_without_hf_and_receives_telemetry);
+    RUN_TEST(test_control_latest_rc_and_large_commands_do_not_starve);
+    RUN_TEST(test_control_polls_do_not_echo_master_rc);
+    RUN_TEST(test_targeted_control_delivery_does_not_reach_receivers);
+    RUN_TEST(test_control_disable_timeout_and_generation_invalidate_state);
+    RUN_TEST(test_control_retries_deduplicate_both_directions);
+    RUN_TEST(test_control_rejoin_same_mac_advances_generation);
+#if defined(WMEXTENSION) && defined(WMCRSF_CHAN_EXT)
+    RUN_TEST(test_control_prioritizes_both_rc_kinds_without_starving_commands);
+    RUN_TEST(test_extended_channels_are_latest_only_and_never_echoed_to_control);
+    RUN_TEST(test_control_independent_rc_invalidation_keeps_other_cache_and_commands);
+#endif
     RUN_TEST(test_partial_radio_pins_never_fall_back_to_espnow);
     RUN_TEST(test_discovery_and_registered_traffic_use_distinct_destinations);
     RUN_TEST(test_slow_downlink_retries_extend_cycle_without_overlapping_transmissions);
@@ -1276,7 +1948,7 @@ int main()
     RUN_TEST(test_slave_send_timeout_survives_new_polls_and_micros_wrap);
     RUN_TEST(test_late_join_silent_peer_removal_and_rejoin);
     RUN_TEST(test_uid_source_and_duplicate_filtering);
-    RUN_TEST(test_addressed_parameters_and_aliased_replies_for_all_four_slaves);
+    RUN_TEST(test_addressed_parameters_and_aliased_replies_for_all_three_slaves);
     RUN_TEST(test_rc_and_maximum_crsf_frame_reach_every_peer_once);
     RUN_TEST(test_relay_preserves_original_sender_slot_without_echo);
     RUN_TEST(test_failed_peer_retains_its_messages_without_duplicates_for_other_peers);

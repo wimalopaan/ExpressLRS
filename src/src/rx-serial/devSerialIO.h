@@ -11,6 +11,7 @@ extern device_t Serial2_device;
 #endif
 #endif
 extern void sendImmediateRC();
+extern void sendImmediateBridgeRC();
 extern void handleSerialIO();
 extern void crsfRCFrameAvailable();
 extern void crsfRCFrameMissed();

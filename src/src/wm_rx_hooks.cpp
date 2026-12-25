@@ -31,6 +31,13 @@ void Commands::registerCallback(void (*callback)(const MultiSwitch *))
     msw.registerCallback(callback);
 }
 
+#if defined(WMESPNOW) && !defined(WMESPNOW_SLAVE)
+void Commands::decodeBridgeChannels(const uint8_t *payload, uint8_t size, uint32_t *channels)
+{
+    msw.decode(payload, size, false, channels);
+}
+#endif
+
 bool Commands::handleWmRaw(const CRSFConnector *connector, const crsf_header_t *message)
 {
 #ifdef HAS_WM_MULTISWITCH

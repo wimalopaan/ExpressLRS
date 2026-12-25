@@ -37,7 +37,7 @@ void MultiSwitch::registerCallback(void (*cb)(const MultiSwitch*)) {
     DBGLN("MSW reg cb");
     mCb = cb;
 }
-void MultiSwitch::decode(const uint8_t* const data, const uint8_t len, const bool validCommandCrc) {
+void MultiSwitch::decode(const uint8_t* const data, const uint8_t len, const bool validCommandCrc, uint32_t *channels) {
     if (len < 2) {
         return;
     }
@@ -109,19 +109,21 @@ void MultiSwitch::decode(const uint8_t* const data, const uint8_t len, const boo
     (void)validCommandCrc;
 #endif
     if (realm == CRSF_COMMAND_CC) { // cruise controller
+        if (!channels)
+            channels = ChannelData;
         DBGLN("SUMDV3 Realm CC: cmd: %d", cmd);
         if ((cmd == CRSF_SUBCMD_CC_SETCHANNEL) && (len >= 2 + CRSF_EXTRA_CHANNELS)) { // 16 channels as 8-bit
             mFlags = 0;
             for(uint8_t i = 0; i < CRSF_EXTRA_CHANNELS; ++i) {
                 const int8_t ch8bit = data[2 + i];
-                ChannelData[i + CRSF_NUM_CHANNELS] = (int32_t(ch8bit) * ((CRSF_CHANNEL_VALUE_STD_MAX - CRSF_CHANNEL_VALUE_STD_MIN) / 2)) / 127 + CRSF_CHANNEL_VALUE_MID;
+                channels[i + CRSF_NUM_CHANNELS] = (int32_t(ch8bit) * ((CRSF_CHANNEL_VALUE_STD_MAX - CRSF_CHANNEL_VALUE_STD_MIN) / 2)) / 127 + CRSF_CHANNEL_VALUE_MID;
             }
         }
         else if ((cmd == CRSF_SUBCMD_CC_SETCHANNEL_EXT) && (len >= 3 + CRSF_EXTRA_CHANNELS)) { // flags, 16 channels as 8-bit
             mFlags = data[2];
             for(uint8_t i = 0; i < CRSF_EXTRA_CHANNELS; ++i) {
                 const int8_t ch8bit = data[3 + i];
-                ChannelData[i + CRSF_NUM_CHANNELS] = (int32_t(ch8bit) * ((CRSF_CHANNEL_VALUE_STD_MAX - CRSF_CHANNEL_VALUE_STD_MIN) / 2)) / 127 + CRSF_CHANNEL_VALUE_MID;
+                channels[i + CRSF_NUM_CHANNELS] = (int32_t(ch8bit) * ((CRSF_CHANNEL_VALUE_STD_MAX - CRSF_CHANNEL_VALUE_STD_MIN) / 2)) / 127 + CRSF_CHANNEL_VALUE_MID;
             }
         }
     }

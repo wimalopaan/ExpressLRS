@@ -95,6 +95,7 @@ public:
 
     void forwardMessage(const crsf_header_t *message) override
     {
+        const uint32_t generation = routeGeneration.load();
         if (!ready || WmTxEspNow::bridgeMode() || input.active() != Input::EspNow)
             return;
         const auto *data = reinterpret_cast<const uint8_t *>(message);
@@ -104,12 +105,27 @@ public:
             ERRLN("TX ESP-NOW invalid outgoing frame");
             return;
         }
-        events.pushFrame(data, size);
+        events.pushControlFrame(generation, data, size);
     }
 
 private:
-    EspNowMasterLink master{Profile::Tx};
-    EspNowSlaveLink slave{Profile::Tx};
+    EspNowMasterLink master;
+    EspNowSlaveLink control{Role::Control};
+    std::array<bool, 2> usbRcCached{};
+    std::array<uint32_t, 2> lastUsbRc{};
+    bool rxSessionKnown = false;
+    uint32_t rxSession = 0;
+    Mac rxSessionPeer{};
+    Frame pendingModel;
+    bool pendingModelValid = false;
+    void invalidateRxControl();
+    void expireUsbRc(uint32_t now);
+    void updateTxSession();
+    void advanceRouteGeneration()
+    {
+        // The device loop is the only writer; readers may run in another context.
+        routeGeneration.store(routeGeneration.load() + 1);
+    }
     EspNowRadio radio;
     EspNowEvents events;
     EspNowChannelScan channelScan;
@@ -120,6 +136,8 @@ private:
     std::atomic<bool> ready{false};
     std::atomic<bool> radioStopped{true};
     std::atomic<bool> peerConnected{false};
+    std::atomic<uint32_t> routeGeneration{0};
+    uint32_t txSessionGeneration = 0;
     bool recovering = false;
     uint32_t lastStart = 0;
     uint32_t channelStarted = 0;
@@ -164,14 +182,21 @@ void TxEspNow::sent(bool success)
 void TxEspNow::resetLink(uint32_t now)
 {
     const uint32_t session = EspNowRadio::newSession();
-    if (WmTxEspNow::bridgeMode())
+    if (!WmTxEspNow::bridgeMode())
     {
-        usbParser.Reset();
         master.reset(uid, mac, session, now);
+        master.setControlOnly(true);
+        master.setControlAllowed(true);
+        updateTxSession();
     }
     else
     {
-        slave.reset(uid, mac, session, now);
+        if (peerConnected.load())
+            pendingModelValid = false;
+        peerConnected.store(false);
+        invalidateRxControl();
+        rxSessionKnown = false;
+        control.reset(uid, mac, session, now);
         channelStarted = now;
         channelScan.reset(now, radio.channel());
     }
@@ -191,7 +216,7 @@ void TxEspNow::start()
     std::memcpy(uid.data(), firmwareOptions.uid, uid.size());
     radioStopped = false;
     if (!radio.start(mac, onReceive, onSent, WMTX_ESPNOW_CHANNEL, WMTX_ESPNOW_TX_DBM,
-                     !WmTxEspNow::bridgeMode()))
+                     WmTxEspNow::bridgeMode()))
     {
         radioStopped = true;
         return;
@@ -205,6 +230,15 @@ void TxEspNow::start()
 
 void TxEspNow::stop()
 {
+    if (WmTxEspNow::bridgeMode())
+    {
+        if (peerConnected.load())
+            pendingModelValid = false;
+        invalidateRxControl();
+        rxSessionKnown = false;
+        if (ready.load())
+            usbParser.Reset();
+    }
     peerConnected.store(false);
     if (ready.load())
     {
@@ -229,6 +263,51 @@ void TxEspNow::stop()
     }
 }
 
+void TxEspNow::invalidateRxControl()
+{
+    control.discardControlChannels();
+    control.discardOutgoing();
+    usbRcCached = {};
+}
+
+void TxEspNow::expireUsbRc(const uint32_t now)
+{
+    static constexpr uint8_t rcTypes[] = {
+        CRSF_FRAMETYPE_RC_CHANNELS_PACKED,
+#if defined(WMEXTENSION) && defined(WMCRSF_CHAN_EXT)
+        CRSF_FRAMETYPE_RC_CHANNELS_EXTENDED,
+#endif
+    };
+    for (size_t i = 0; i < sizeof(rcTypes) / sizeof(rcTypes[0]); ++i)
+    {
+        if (usbRcCached[i] && uint32_t(now - lastUsbRc[i]) >= 100000)
+        {
+            if (!control.discardControlChannels(rcTypes[i]))
+                ERRLN("RX ESP-NOW bridge could not invalidate USB RC type 0x%02x", rcTypes[i]);
+            usbRcCached[i] = false;
+            ERRLN("RX ESP-NOW bridge USB RC type 0x%02x timed out", rcTypes[i]);
+        }
+    }
+}
+
+void TxEspNow::updateTxSession()
+{
+    const uint32_t generation = master.controlGeneration();
+    if (txSessionGeneration == generation)
+        return;
+    txSessionGeneration = generation;
+    advanceRouteGeneration();
+    master.discardOutgoing();
+    if (input.active() == Input::EspNow)
+    {
+        input.disconnected(Input::EspNow);
+#if !defined(WMRXTX_ANALOG)
+        if (connectionState <= noCrossfire && !InBindingMode && disconnectedCallback)
+            disconnectedCallback();
+#endif
+    }
+}
+
 void TxEspNow::serialReceived(const uint8_t frameType)
 {
     const Input previous = input.active();
@@ -238,7 +317,10 @@ void TxEspNow::serialReceived(const uint8_t frameType)
     constexpr bool analog = false;
 #endif
     if (input.acceptSerial(frameType, analog, millis()) && previous == Input::EspNow)
-        slave.discardOutgoing();
+    {
+        advanceRouteGeneration();
+        master.discardOutgoing();
+    }
 }
 
 void TxEspNow::processFrame(Frame &frame)
@@ -254,14 +336,14 @@ void TxEspNow::processFrame(Frame &frame)
     const bool baseChannels = frame.data[2] == CRSF_FRAMETYPE_RC_CHANNELS_PACKED;
     if (source == WmTxBridge::StartupSource::Waiting)
     {
-        if (!baseChannels || !slave.connected(micros()) ||
+        if (!baseChannels || master.controlSlot() == NoSlot ||
             !WmTxEspNow::startup.acceptWireless(millis()))
             return;
     }
     else if (source != WmTxBridge::StartupSource::Unrestricted &&
              source != WmTxBridge::StartupSource::Wireless)
         return;
-    if (source == WmTxBridge::StartupSource::Wireless && !slave.connected(micros()))
+    if (source == WmTxBridge::StartupSource::Wireless && master.controlSlot() == NoSlot)
         return;
     if (source == WmTxBridge::StartupSource::Unrestricted &&
         frame.data[2] < CRSF_FRAMETYPE_DEVICE_PING)
@@ -297,26 +379,59 @@ void TxEspNow::processEvents()
     {
         if (event.type == EspNowEvents::Type::Received)
         {
-            if (!WmTxEspNow::bridgeMode() &&
-                int32_t(event.time - channelStarted) < 0)
-                continue;
-            if (WmTxEspNow::bridgeMode())
+            if (!WmTxEspNow::bridgeMode())
+            {
                 master.receive(event.source, event.data.data(), event.size, event.time);
+                updateTxSession();
+            }
             else
-                slave.receive(event.source, event.data.data(), event.size, event.time);
+            {
+                if (int32_t(event.time - channelStarted) < 0)
+                    continue;
+                expireUsbRc(micros());
+                const bool wasConnected = control.connected(event.time);
+                PacketView packet;
+                const bool decoded = decodePacket(event.source, Span<const uint8_t>{event.data.data(), event.size},
+                                                  uid, mac, packet);
+                if (control.receive(event.source, event.data.data(), event.size, event.time) && decoded)
+                {
+                    const bool changedSession = rxSessionKnown &&
+                        (rxSessionPeer != event.source || rxSession != packet.session);
+                    if (peerConnected.load() && (!wasConnected || changedSession))
+                    {
+                        pendingModelValid = false;
+                        peerConnected.store(false);
+                    }
+                    if (!rxSessionKnown || changedSession || !wasConnected)
+                        invalidateRxControl();
+                    rxSessionKnown = true;
+                    rxSessionPeer = event.source;
+                    rxSession = packet.session;
+                }
+            }
         }
         else if (event.type == EspNowEvents::Type::Sent)
         {
-            if (WmTxEspNow::bridgeMode())
+            if (!WmTxEspNow::bridgeMode())
                 master.sent(event.time, event.success);
             else
-                slave.sent(event.time, event.success);
+            {
+                expireUsbRc(micros());
+                control.sent(event.time, event.success);
+            }
         }
-        else if (!WmTxEspNow::bridgeMode() && input.active() == Input::EspNow)
-            slave.enqueue(event.data.data(), event.size);
+        else if (event.type == EspNowEvents::Type::ControlFrame && !WmTxEspNow::bridgeMode() &&
+                 input.active() == Input::EspNow && event.time == routeGeneration.load() &&
+                 master.controlSlot() != NoSlot)
+        {
+            if (!master.enqueueForControl(event.data.data(), event.size))
+                ERRLN("TX ESP-NOW frame could not be queued for control");
+        }
+        else if (event.type == EspNowEvents::Type::ControlFrame)
+            ERRLN("TX ESP-NOW discarded frame from an expired control route");
 
         Frame frame;
-        while (WmTxEspNow::bridgeMode() ? master.popFrame(frame) : slave.popFrame(frame))
+        while (WmTxEspNow::bridgeMode() ? control.popFrame(frame) : master.popFrame(frame))
             processFrame(frame);
     }
 }
@@ -331,6 +446,11 @@ void TxEspNow::readUsb()
     usbParser.processBytes(nullptr, data, count, [this](const crsf_header_t *message) {
         const auto *bytes = reinterpret_cast<const uint8_t *>(message);
         const size_t size = size_t(message->frame_size) + 2;
+        if (!validFrame(bytes, size))
+        {
+            ERRLN("ESP-NOW bridge invalid USB frame");
+            return;
+        }
         if (message->type >= CRSF_FRAMETYPE_DEVICE_PING &&
             message->frame_size >= CRSF_EXT_FRAME_SIZE(0))
         {
@@ -340,18 +460,54 @@ void TxEspNow::readUsb()
                  message->type == CRSF_FRAMETYPE_DEVICE_PING))
             {
                 bridgeSerial.addDevice(extended->orig_addr);
-                if (bridgeEndpoint.process(message, ready && master.peerMac(0) != EmptyMac))
+                if (bridgeEndpoint.process(message, ready && control.connected(micros())))
                     return;
             }
         }
-        if (!ready)
-            return;
-        if (master.peerMac(0) == EmptyMac)
+        const uint32_t now = micros();
+        expireUsbRc(now);
+        if (message->type == CRSF_FRAMETYPE_COMMAND)
         {
-            events.countDropped();
+            if (message->frame_size < CRSF_EXT_FRAME_SIZE(2))
+            {
+                ERRLN("ESP-NOW bridge command too short");
+                return;
+            }
+            const auto *extended = reinterpret_cast<const crsf_ext_header_t *>(message);
+            if (extended->payload[0] == CRSF_COMMAND_SUBCMD_RX &&
+                extended->payload[1] == CRSF_COMMAND_MODEL_SELECT_ID)
+            {
+                if (message->frame_size < CRSF_EXT_FRAME_SIZE(3))
+                {
+                    ERRLN("ESP-NOW bridge model selection missing ID");
+                    return;
+                }
+                if (!ready || !control.connected(now))
+                {
+                    pendingModel = Frame{Span<const uint8_t>{bytes, size}};
+                    pendingModelValid = true;
+                }
+                else if (!control.enqueue(bytes, size))
+                    ERRLN("ESP-NOW bridge model selection enqueue failed");
+                return;
+            }
+        }
+        if (!ready || !control.connected(now))
+        {
+            ERRLN("ESP-NOW bridge USB frame dropped: master not connected");
             return;
         }
-        master.enqueue(bytes, size);
+        if (!control.enqueue(bytes, size))
+        {
+            ERRLN("ESP-NOW bridge USB frame enqueue failed");
+            return;
+        }
+        if (isControlRcFrame(message->type))
+        {
+            const size_t index = message->type == CRSF_FRAMETYPE_RC_CHANNELS_PACKED ? 0 : 1;
+            usbRcCached[index] = true;
+            lastUsbRc[index] = now;
+        }
     });
 }
 
@@ -359,10 +515,11 @@ void TxEspNow::expireInput()
 {
     if (input.active() != Input::EspNow)
         return;
-    if (slave.connected(micros()) && uint32_t(millis() - lastWirelessFrame) < 1000)
+    if (master.controlSlot() != NoSlot && uint32_t(millis() - lastWirelessFrame) < 1000)
         return;
     input.disconnected(Input::EspNow);
-    slave.discardOutgoing();
+    advanceRouteGeneration();
+    master.discardOutgoing();
 #if defined(WMRXTX_ANALOG)
     if (WmTxEspNow::startup.source.load() == WmTxBridge::StartupSource::Wireless)
     {
@@ -379,26 +536,34 @@ void TxEspNow::expireInput()
 void TxEspNow::tick()
 {
     const uint32_t now = micros();
-    if (!WmTxEspNow::bridgeMode())
+    if (WmTxEspNow::bridgeMode())
     {
-        slave.expire(now);
-        expireInput();
-#if defined(WMRXTX_ANALOG)
-        if (WmTxEspNow::startup.source.load() == WmTxBridge::StartupSource::Wireless &&
-            !slave.connected(now))
+        control.expire(now);
+        expireUsbRc(now);
+        const bool connected = control.connected(now);
+        const bool wasConnected = peerConnected.load();
+        if (!connected && wasConnected)
         {
-            WmTxEspNow::wirelessRcMicros.store(0);
-            WmAnalogArming::wirelessState().observe(true, 0);
+            pendingModelValid = false;
+            invalidateRxControl();
         }
-#endif
-        uint32_t dwell = EspNowChannelScan::DwellUs;
-#if defined(WMRXTX_ANALOG)
-        if (WmTxEspNow::startup.source.load() == WmTxBridge::StartupSource::Waiting)
-            // Leave time to visit all 13 channels inside the startup window.
-            dwell = 200000;
-#endif
+        if (connected && !wasConnected)
+            DBGLN("ESP-NOW bridge connected; PC must supply RX model ID if required");
+        peerConnected.store(connected);
+        if (connected)
+        {
+            webserverPreventAutoStart = true;
+            if (pendingModelValid)
+            {
+                if (control.enqueue(pendingModel.data.data(), pendingModel.size))
+                    pendingModelValid = false;
+                else
+                    ERRLN("ESP-NOW bridge pending model selection enqueue failed");
+            }
+        }
+        // Also leave time to discover an analog TX during its three-second startup window.
         const uint8_t channel = channelScan.next(now, radio.firstChannel(), radio.lastChannel(),
-                                                 slave.hasMaster(now), slave.sending(), dwell);
+                                                 connected, control.sending(), 200000);
         if (channel && channel != radio.channel())
         {
             if (!radio.removePeer(Broadcast) || !radio.removePeer(knownPeer) || !radio.setChannel(channel))
@@ -414,31 +579,41 @@ void TxEspNow::tick()
     else
     {
         master.expire(now);
-        peerConnected.store(master.peerMac(0) != EmptyMac);
-        if (master.peerMac(0) != EmptyMac)
+        updateTxSession();
+        expireInput();
+#if defined(WMRXTX_ANALOG)
+        if (WmTxEspNow::startup.source.load() == WmTxBridge::StartupSource::Wireless &&
+            master.controlSlot() == NoSlot)
+        {
+            WmTxEspNow::wirelessRcMicros.store(0);
+            WmAnalogArming::wirelessState().observe(true, 0);
+        }
+#endif
+        peerConnected.store(master.controlSlot() != NoSlot);
+        if (master.controlSlot() != NoSlot)
             webserverPreventAutoStart = true;
     }
 
-    const Mac peer = WmTxEspNow::bridgeMode() ? master.peerMac(0) : slave.masterMac();
+    const Mac peer = WmTxEspNow::bridgeMode() ? control.masterMac() : master.peerMac(ControlSlot);
     if (peer != knownPeer)
     {
         radio.removePeer(knownPeer);
         knownPeer = peer;
     }
     Packet packet;
-    const bool send = WmTxEspNow::bridgeMode() ? master.tick(now, packet) : slave.tick(now, packet);
+    const bool send = WmTxEspNow::bridgeMode() ? control.tick(now, packet) : master.tick(now, packet);
     if (send && !radio.send(packet))
     {
         if (WmTxEspNow::bridgeMode())
-            master.sent(micros(), false);
+            control.sent(micros(), false);
         else
-            slave.sent(micros(), false);
+            master.sent(micros(), false);
     }
 }
 
 void TxEspNow::reportErrors()
 {
-    const uint32_t errors = events.dropped() + (WmTxEspNow::bridgeMode() ? master.errors() : slave.errors());
+    const uint32_t errors = events.dropped() + (WmTxEspNow::bridgeMode() ? control.errors() : master.errors());
     if (errors != reportedErrors && uint32_t(millis() - lastErrorReport) >= 1000)
     {
         ERRLN("TX ESP-NOW dropped/invalid/failed packets: %u", errors);
@@ -454,26 +629,29 @@ void TxEspNow::poll()
         stop();
         return;
     }
-    if (WmTxEspNow::bridgeMode())
-        readUsb();
 #if defined(WMRXTX_ANALOG)
-    WmTxEspNow::startup.expire(millis());
-    const auto source = WmTxEspNow::startup.source.load();
-    if (source == WmTxBridge::StartupSource::Wireless)
-        WmTxBridge::expireWirelessRc(WmTxEspNow::wirelessRcMicros, micros());
-    if (source == WmTxBridge::StartupSource::StoppingWifi)
+    if (!WmTxEspNow::bridgeMode())
     {
-        stop();
-        if (radio.powerOff())
-            WmTxEspNow::startup.wifiStopped();
-        return;
+        WmTxEspNow::startup.expire(millis());
+        const auto source = WmTxEspNow::startup.source.load();
+        if (source == WmTxBridge::StartupSource::Wireless)
+            WmTxBridge::expireWirelessRc(WmTxEspNow::wirelessRcMicros, micros());
+        if (source == WmTxBridge::StartupSource::StoppingWifi)
+        {
+            stop();
+            if (radio.powerOff())
+                WmTxEspNow::startup.wifiStopped();
+            return;
+        }
+        if (source == WmTxBridge::StartupSource::Analog)
+            return;
     }
-    if (source == WmTxBridge::StartupSource::Analog)
-        return;
 #endif
     if (!firmwareOptions.hasUID)
     {
         stop();
+        if (WmTxEspNow::bridgeMode())
+            readUsb();
         return;
     }
     if (ready && std::memcmp(uid.data(), firmwareOptions.uid, uid.size()))
@@ -483,13 +661,17 @@ void TxEspNow::poll()
     }
     if (!ready)
     {
+        if (WmTxEspNow::bridgeMode())
+            readUsb();
         if (uint32_t(millis() - lastStart) >= 1000)
             start();
         return;
     }
+    if (WmTxEspNow::bridgeMode())
+        expireUsbRc(micros());
     processEvents();
     const uint32_t now = micros();
-    if (WmTxEspNow::bridgeMode() ? master.sendTimedOut(now) : slave.sendTimedOut(now))
+    if (WmTxEspNow::bridgeMode() ? control.sendTimedOut(now) : master.sendTimedOut(now))
     {
         ERRLN("TX ESP-NOW send completion timed out");
         stop();
@@ -497,6 +679,8 @@ void TxEspNow::poll()
         return;
     }
     tick();
+    if (WmTxEspNow::bridgeMode())
+        readUsb();
     reportErrors();
 }
 
@@ -521,7 +705,7 @@ bool initializeDevice()
 int startDevice()
 {
 #if defined(WMRXTX_ANALOG)
-    if (WmTxEspNow::startup.source.load() == WmTxBridge::StartupSource::Waiting)
+    if (!WmTxEspNow::bridgeMode() && WmTxEspNow::startup.source.load() == WmTxBridge::StartupSource::Waiting)
         WmTxEspNow::startup.begin(true, millis());
 #endif
     if (!firmwareOptions.hasUID)

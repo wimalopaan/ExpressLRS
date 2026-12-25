@@ -12,6 +12,8 @@ const Mac EmptyMac{};
 namespace
 {
 GENERIC_CRC8 crc(CRSF_CRC_POLY);
+constexpr uint8_t ControlAllowedFlag = 0x04;
+constexpr uint8_t ControlOnlyFlag = 0x08;
 }
 
 uint16_t read16(const uint8_t *const data)
@@ -31,7 +33,7 @@ uint8_t slaveAddress(const uint8_t index)
 
 bool validFrame(const uint8_t *const data, const size_t size)
 {
-    if (size < 4 || size > CRSF_MAX_PACKET_LEN || size_t(data[1]) + 2 != size)
+    if (!data || size < 4 || size > CRSF_MAX_PACKET_LEN || size_t(data[1]) + 2 != size)
         return false;
     if (data[2] >= CRSF_FRAMETYPE_DEVICE_PING && size < 6)
         return false;
@@ -154,7 +156,7 @@ bool validateFrames(const uint8_t *data, size_t size)
     return true;
 }
 
-bool validateTxFrames(const uint8_t *data, size_t size)
+bool validateIdentifiedFrames(const uint8_t *data, size_t size)
 {
     while (size)
     {
@@ -175,7 +177,7 @@ bool validateTxFrames(const uint8_t *data, size_t size)
     return true;
 }
 
-bool isTxRcFrame(const uint8_t type)
+bool isControlRcFrame(const uint8_t type)
 {
     return type == CRSF_FRAMETYPE_RC_CHANNELS_PACKED
 #if defined(WMEXTENSION) && defined(WMCRSF_CHAN_EXT)
@@ -184,11 +186,10 @@ bool isTxRcFrame(const uint8_t type)
         ;
 }
 
-bool decodePacket(const Mac &source, const Span<const uint8_t> bytes, const Uid &uid, const Mac &ownMac, PacketView &packet, const Profile profile)
+bool decodePacket(const Mac &source, const Span<const uint8_t> bytes, const Uid &uid, const Mac &ownMac, PacketView &packet)
 {
     if (bytes.data() == nullptr || bytes.size() < HeaderSize || bytes.size() > MaxPacketSize ||
-        bytes[0] != (profile == Profile::Rx ? 'E' : 'T') || bytes[1] != 'N' ||
-        bytes[2] != (profile == Profile::Rx ? Version : TxVersion) ||
+        bytes[0] != 'E' || bytes[1] != 'N' || bytes[2] != Version ||
         std::memcmp(bytes.data() + 4, uid.data(), uid.size()) ||
         source == EmptyMac || (source[0] & 1) || source == ownMac)
         return false;
@@ -198,6 +199,14 @@ bool decodePacket(const Mac &source, const Span<const uint8_t> bytes, const Uid 
     decoded.session = read32(bytes.data() + 10);
     decoded.sequence = read16(bytes.data() + 14);
     decoded.channelsValid = (bytes[16] & 1) != 0;
+    if (bytes[16] & 2)
+        decoded.role = Role::Control;
+    if ((bytes[16] & 0xf0) ||
+        (decoded.kind != Kind::Discovery && (bytes[16] & (ControlAllowedFlag | ControlOnlyFlag))) ||
+        ((decoded.kind == Kind::Discovery || decoded.kind == Kind::Cycle) && (bytes[16] & 2)))
+        return false;
+    decoded.controlAllowed = (bytes[16] & ControlAllowedFlag) != 0;
+    decoded.controlOnly = (bytes[16] & ControlOnlyFlag) != 0;
     size_t frameOffset = HeaderSize;
     switch (decoded.kind)
     {
@@ -206,7 +215,8 @@ bool decodePacket(const Mac &source, const Span<const uint8_t> bytes, const Uid 
             return false;
         break;
     case Kind::Cycle:
-        if (bytes.size() < CycleHeaderSize + (profile == Profile::Rx ? 26 : 0) || bytes[HeaderSize] >= MaxSlaves)
+        if (bytes.size() < CycleHeaderSize || bytes[HeaderSize] >= MaxSlaves ||
+            (bytes[HeaderSize] != ControlSlot && bytes.size() < CycleHeaderSize + 26))
             return false;
         decoded.slot = bytes[HeaderSize];
         decoded.channelMask = read16(bytes.data() + HeaderSize + 1);
@@ -221,7 +231,9 @@ bool decodePacket(const Mac &source, const Span<const uint8_t> bytes, const Uid 
         std::memcpy(decoded.masterMac.data(), bytes.data() + HeaderSize, decoded.masterMac.size());
         decoded.slot = bytes[ReplyHeaderSize - 1];
         if ((decoded.kind == Kind::Join && (bytes.size() != ReplyHeaderSize || decoded.slot != NoSlot)) ||
-            (decoded.kind == Kind::Reply && decoded.slot >= MaxSlaves))
+            (decoded.kind == Kind::Reply && decoded.slot >= MaxSlaves) ||
+            (decoded.kind == Kind::Reply &&
+             (decoded.role == Role::Control) != (decoded.slot == ControlSlot)))
             return false;
         frameOffset = ReplyHeaderSize;
         break;
@@ -229,21 +241,23 @@ bool decodePacket(const Mac &source, const Span<const uint8_t> bytes, const Uid 
         return false;
     }
     decoded.frames = Span<const uint8_t>{bytes.data() + frameOffset, bytes.size() - frameOffset};
-    if (!(profile == Profile::Rx ? validateFrames(decoded.frames.data(), decoded.frames.size()) :
-                                  validateTxFrames(decoded.frames.data(), decoded.frames.size())) ||
-        (profile == Profile::Rx && decoded.kind == Kind::Cycle && decoded.frames[2] != CRSF_FRAMETYPE_RC_CHANNELS_PACKED))
+    const bool identifiedFrames = (decoded.kind == Kind::Reply && decoded.role == Role::Control) ||
+        (decoded.kind == Kind::Cycle && decoded.slot == ControlSlot);
+    if (!(identifiedFrames ? validateIdentifiedFrames(decoded.frames.data(), decoded.frames.size()) :
+                             validateFrames(decoded.frames.data(), decoded.frames.size())) ||
+        (decoded.kind == Kind::Cycle && decoded.slot != ControlSlot &&
+         decoded.frames[2] != CRSF_FRAMETYPE_RC_CHANNELS_PACKED))
         return false;
 
     packet = decoded;
     return true;
 }
 
-void writeHeader(Packet &packet, const Kind kind, const Uid &uid, const uint32_t session, const uint16_t sequence, const bool channelsValid, const Profile profile)
+void writeHeader(Packet &packet, const Kind kind, const Uid &uid, const uint32_t session, const uint16_t sequence, const bool channelsValid)
 {
-    // RX: EN; TX: TN. Both have version, kind, UID[6], session, sequence and RC-valid.
-    packet.data[0] = profile == Profile::Rx ? 'E' : 'T';
+    packet.data[0] = 'E';
     packet.data[1] = 'N';
-    packet.data[2] = profile == Profile::Rx ? Version : TxVersion;
+    packet.data[2] = Version;
     packet.data[3] = static_cast<uint8_t>(kind);
     std::memcpy(packet.data.data() + 4, uid.data(), uid.size());
     for (uint8_t i = 0; i < 4; ++i)
@@ -254,9 +268,11 @@ void writeHeader(Packet &packet, const Kind kind, const Uid &uid, const uint32_t
     packet.size = HeaderSize;
 }
 
-void writeMasterHeader(Packet &packet, const Uid &uid, const uint32_t session, const uint16_t sequence, const uint16_t channelMask, const uint8_t slot, const Profile profile)
+void writeMasterHeader(Packet &packet, const Uid &uid, const uint32_t session, const uint16_t sequence, const uint16_t channelMask, const uint8_t slot, const bool controlAllowed, const bool controlOnly)
 {
-    writeHeader(packet, slot == NoSlot ? Kind::Discovery : Kind::Cycle, uid, session, sequence, channelMask != 0, profile);
+    writeHeader(packet, slot == NoSlot ? Kind::Discovery : Kind::Cycle, uid, session, sequence, channelMask != 0);
+    if (slot == NoSlot)
+        packet.data[16] |= (controlAllowed ? ControlAllowedFlag : 0) | (controlOnly ? ControlOnlyFlag : 0);
     if (slot != NoSlot)
     {
         packet.data[packet.size++] = slot;
@@ -265,9 +281,11 @@ void writeMasterHeader(Packet &packet, const Uid &uid, const uint32_t session, c
     }
 }
 
-void writeSlaveHeader(Packet &packet, const Uid &uid, const uint32_t session, const uint16_t sequence, const bool channelsValid, const Mac &masterMac, const uint8_t slot, const Profile profile)
+void writeSlaveHeader(Packet &packet, const Uid &uid, const uint32_t session, const uint16_t sequence, const bool channelsValid, const Mac &masterMac, const uint8_t slot, const Role role)
 {
-    writeHeader(packet, slot == NoSlot ? Kind::Join : Kind::Reply, uid, session, sequence, channelsValid, profile);
+    writeHeader(packet, slot == NoSlot ? Kind::Join : Kind::Reply, uid, session, sequence, channelsValid);
+    if (role == Role::Control)
+        packet.data[16] |= 2;
     std::memcpy(packet.data.data() + packet.size, masterMac.data(), masterMac.size());
     packet.size += masterMac.size();
     packet.data[packet.size++] = slot;

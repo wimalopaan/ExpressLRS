@@ -2,6 +2,7 @@
 #include "config.h"
 #include "crsf_protocol.h"
 #include "device.h"
+#include "../wm_rx_output.h"
 
 #if defined(TARGET_RX)
 
@@ -28,7 +29,7 @@ extern RXEndpoint crsfReceiver;
 
 uint32_t SerialSBUS::sendRCFrame(bool frameAvailable, bool frameMissed, uint32_t *channelData)
 {
-    const bool effectivelyFailsafed = failsafe || !connectionHasModelMatch || !teamraceHasModelMatch;
+    const bool effectivelyFailsafed = failsafe || !WmRxOutput::modelMatched() || !teamraceHasModelMatch;
     if (effectivelyFailsafed)
     {
         // Without a position to hold, send nothing so the flight controller sees no receiver
@@ -53,6 +54,17 @@ uint32_t SerialSBUS::sendRCFrame(bool frameAvailable, bool frameMissed, uint32_t
     }
     else
     {
+#if defined(WMEXTENSION) && defined(PLATFORM_ESP32)
+        if (!djiRsPro && _outputPort == &Serial1)
+        {
+#if defined(WMCRSF_CHAN_EXT)
+            channelData += CRSF_NUM_CHANNELS;
+#else
+            if (crsfReceiver.multiSwitch().channelFlags() & 0b01)
+                channelData += CRSF_NUM_CHANNELS;
+#endif
+        }
+#endif
         memcpy(heldChannels, channelData, sizeof(heldChannels));
         hasHeldChannels = true;
     }
@@ -81,40 +93,6 @@ uint32_t SerialSBUS::sendRCFrame(bool frameAvailable, bool frameMissed, uint32_t
     }
     else
     {
-#if defined(WMEXTENSION)
-        uint8_t offset = 0;
-#if defined(PLATFORM_ESP32)
-        if (_outputPort == &Serial1) {
-#if defined(WMCRSF_CHAN_EXT)
-            offset = 16;
-#else
-            const uint8_t cflags = crsfReceiver.multiSwitch().channelFlags();
-            if (cflags & 0b01) {
-                offset = 16;
-            }
-#endif // CHAN_EXT
-        }
-#endif // PLATFORM
-
-        // DBGLN("SBus ch0+o:%d, %d", channelData[0 + offset], offset);
-
-        PackedRCdataOut.ch0 = channelData[0 + offset];
-        PackedRCdataOut.ch1 = channelData[1 + offset];
-        PackedRCdataOut.ch2 = channelData[2 + offset];
-        PackedRCdataOut.ch3 = channelData[3 + offset];
-        PackedRCdataOut.ch4 = channelData[4 + offset];
-        PackedRCdataOut.ch5 = channelData[5 + offset];
-        PackedRCdataOut.ch6 = channelData[6 + offset];
-        PackedRCdataOut.ch7 = channelData[7 + offset];
-        PackedRCdataOut.ch8 = channelData[8 + offset];
-        PackedRCdataOut.ch9 = channelData[9 + offset];
-        PackedRCdataOut.ch10 = channelData[10 + offset];
-        PackedRCdataOut.ch11 = channelData[11 + offset];
-        PackedRCdataOut.ch12 = channelData[12 + offset];
-        PackedRCdataOut.ch13 = channelData[13 + offset];
-        PackedRCdataOut.ch14 = channelData[14 + offset];
-        PackedRCdataOut.ch15 = channelData[15 + offset];
-#else
         PackedRCdataOut.ch0 = channelData[0];
         PackedRCdataOut.ch1 = channelData[1];
         PackedRCdataOut.ch2 = channelData[2];
@@ -131,7 +109,6 @@ uint32_t SerialSBUS::sendRCFrame(bool frameAvailable, bool frameMissed, uint32_t
         PackedRCdataOut.ch13 = channelData[13];
         PackedRCdataOut.ch14 = channelData[14];
         PackedRCdataOut.ch15 = channelData[15];
-#endif
     }
 
     uint8_t extraData = 0;

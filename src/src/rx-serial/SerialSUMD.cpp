@@ -5,6 +5,7 @@
 #include "config.h"
 #include "crsf_protocol.h"
 #include "device.h"
+#include "../wm_rx_output.h"
 
 #define SUMD_HEADER_SIZE		3														// 3 Bytes header
 #define SUMD_DATA_SIZE_16CH		(16*2)													// 2 Bytes per channel
@@ -15,7 +16,7 @@ constexpr auto SUMD_CALLBACK_INTERVAL_MS = 10;
 
 uint32_t SerialSUMD::sendRCFrame(bool frameAvailable, bool frameMissed, uint32_t *channelData)
 {
-    const bool effectivelyFailsafed = failsafe || !connectionHasModelMatch || !teamraceHasModelMatch;
+    const bool effectivelyFailsafed = failsafe || !WmRxOutput::modelMatched() || !teamraceHasModelMatch;
     if (effectivelyFailsafed)
     {
         // Without a position to hold, send nothing so the flight controller

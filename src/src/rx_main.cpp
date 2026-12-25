@@ -34,6 +34,7 @@
 # include "rx-serial/SerialESCape32.h"
 #endif
 #include "wm_rx_lifecycle.h"
+#include "wm_rx_output.h"
 #include "RxRadioMode.h"
 #if defined(WMEXTENSION) && defined(WMMULTISWITCH)
 #include "WmMultiSwitchDevice.h"
@@ -832,6 +833,9 @@ void LostConnection(bool resumeRx)
     DBGLN("lost conn fc=%d fo=%d", FreqCorrection, hwTimer::getFreqOffset());
 
     setConnectionState(disconnected); //set lost connection
+#if defined(WMEXTENSION) && defined(WMESPNOW) && !defined(WMESPNOW_SLAVE)
+    WmRxOutput::rfLost();
+#endif
     RXtimerState = tim_disconnected;
     hwTimer::resetFreqOffset();
     PfdPrevRawOffset = 0;
@@ -863,6 +867,9 @@ void LostConnection(bool resumeRx)
 void ICACHE_RAM_ATTR TentativeConnection(unsigned long now)
 {
     PFDloop.reset();
+#if defined(WMEXTENSION) && defined(WMESPNOW) && !defined(WMESPNOW_SLAVE)
+    WmRxOutput::rfTentative();
+#endif
     setConnectionState(tentative);
     connectionHasModelMatch = false;
     ChannelDataReset();
@@ -895,6 +902,9 @@ void GotConnection(unsigned long now)
 
     LockRFmode = firmwareOptions.lock_on_first_connection;
 
+#if defined(WMEXTENSION) && defined(WMESPNOW) && !defined(WMESPNOW_SLAVE)
+    WmRxOutput::rfConnected();
+#endif
     setConnectionState(connected); //we got a packet, therefore no lost connection
     RXtimerState = tim_tentative;
     GotConnectionMillis = now;

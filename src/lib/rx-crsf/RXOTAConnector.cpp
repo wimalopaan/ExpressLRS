@@ -1,6 +1,9 @@
 #include "RXOTAConnector.h"
 
 #include "helpers.h"
+#if defined(WMEXTENSION) && defined(WMESPNOW) && defined(TARGET_RX) && !defined(WMESPNOW_SLAVE)
+namespace WmRxOutput { bool controlOwnsAddress(uint8_t address); }
+#endif
 
 #include <functional>
 #include <unordered_map>
@@ -70,6 +73,13 @@ RXOTAConnector::RXOTAConnector()
     addDevice(CRSF_ADDRESS_RADIO_TRANSMITTER);
     addDevice(CRSF_ADDRESS_CRSF_TRANSMITTER);
 }
+
+#if defined(WMEXTENSION) && defined(WMESPNOW) && defined(TARGET_RX) && !defined(WMESPNOW_SLAVE)
+bool RXOTAConnector::forwardsTo(crsf_addr_e address)
+{
+    return !WmRxOutput::controlOwnsAddress(address) && CRSFConnector::forwardsTo(address);
+}
+#endif
 
 bool RXOTAConnector::GetNextPayload(uint8_t *nextPayloadSize, uint8_t *payloadData)
 {

@@ -60,11 +60,34 @@ void EspNowConnector::prepareTick()
 {
 }
 
-void EspNowConnector::deliver(EspNowProtocol::Frame &frame)
+void EspNowConnector::deliver(EspNowProtocol::Frame &frame, const uint32_t receivedAt)
 {
     auto *message = reinterpret_cast<crsf_header_t *>(frame.data.data());
+#if defined(WMCRSF_CHAN_EXT)
+    if (message->type == CRSF_FRAMETYPE_RC_CHANNELS_EXTENDED)
+    {
+        if (link.connected(micros()))
+        {
+            frame.channelMask = 0xffff;
+            EspNowProtocol::unpackChannels(frame, ChannelData + CRSF_NUM_CHANNELS);
+            lastExtendedChannels = receivedAt;
+            haveExtendedChannels = true;
+            crsfRCFrameAvailable();
+            if (teamraceHasModelMatch)
+                servoNewChannelsAvailable();
+            sendImmediateRC();
+        }
+        return;
+    }
+#endif
     if (message->type != CRSF_FRAMETYPE_RC_CHANNELS_PACKED)
     {
+#if defined(WMCRSF_CHAN_EXT)
+        if (message->type == CRSF_FRAMETYPE_COMMAND &&
+            message->frame_size >= CRSF_EXT_FRAME_SIZE(1) &&
+            reinterpret_cast<const crsf_ext_header_t *>(message)->payload[0] == CRSF_COMMAND_CC)
+            haveExtendedChannels = false;
+#endif
         crsfRouter.processMessage(this, message);
         return;
     }
@@ -85,6 +108,15 @@ void EspNowConnector::deliver(EspNowProtocol::Frame &frame)
 
 void EspNowConnector::updateConnection(const uint32_t now)
 {
+#if defined(WMCRSF_CHAN_EXT)
+    if (haveExtendedChannels &&
+        (!link.connected(now) || uint32_t(now - lastExtendedChannels) >= EspNowProtocol::RcTimeoutUs))
+    {
+        haveExtendedChannels = false;
+        for (unsigned i = 0; i < CRSF_EXTRA_CHANNELS; ++i)
+            ChannelData[CRSF_NUM_CHANNELS + i] = CRSF_CHANNEL_VALUE_UNSET;
+    }
+#endif
     const bool hasMaster = link.hasMaster(now);
     const uint8_t channel = hasMaster ? radio.channel() : 0;
     if (lockedChannel.load() != channel)

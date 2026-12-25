@@ -4,6 +4,7 @@
 #include "common.h"
 #include "device.h"
 #include "msp2crsf.h"
+#include "../wm_rx_output.h"
 #if defined(WMEXTENSION) && defined(WMMULTISWITCH)
 #include "WmMultiSwitchDevice.h"
 #endif
@@ -51,7 +52,7 @@ void SerialCRSF::sendRCFrame_part(uint32_t *channelData, const bool isHigh)
     PackedRCdataOut.ch13 = channelData[13 + offset];
 
            // In 16ch mode, do not output RSSI/LQ on channels
-    if (OtaIsFullRes && OtaSwitchModeCurrent == smHybridOr16ch)
+    if (WmRxOutput::bridgeActive() || (OtaIsFullRes && OtaSwitchModeCurrent == smHybridOr16ch))
     {
         PackedRCdataOut.ch14 = channelData[14 + offset];
         PackedRCdataOut.ch15 = channelData[15 + offset];
@@ -114,7 +115,7 @@ uint32_t SerialCRSF::sendRCFrame(bool frameAvailable, bool frameMissed, uint32_t
     PackedRCdataOut.ch13 = channelData[13 + offset];
 
            // In 16ch mode, do not output RSSI/LQ on channels
-    if (OtaIsFullRes && OtaSwitchModeCurrent == smHybridOr16ch)
+    if (WmRxOutput::bridgeActive() || (OtaIsFullRes && OtaSwitchModeCurrent == smHybridOr16ch))
     {
         PackedRCdataOut.ch14 = channelData[14 + offset];
         PackedRCdataOut.ch15 = channelData[15 + offset];
@@ -172,7 +173,7 @@ uint32_t SerialCRSF::sendRCFrame(bool frameAvailable, bool frameMissed, uint32_t
     PackedRCdataOut.ch13 = channelData[13];
 
     // In 16ch mode, do not output RSSI/LQ on channels
-    if (OtaNumChannels > 12)
+    if (WmRxOutput::bridgeActive() || OtaNumChannels > 12)
     {
         PackedRCdataOut.ch14 = channelData[14];
         PackedRCdataOut.ch15 = channelData[15];

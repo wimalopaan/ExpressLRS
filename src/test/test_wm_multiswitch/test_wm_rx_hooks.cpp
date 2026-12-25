@@ -131,5 +131,14 @@ void wmHookPreservesCommandCrcAndExtraChannels()
     TEST_ASSERT_EQUAL_UINT32(CRSF_CHANNEL_VALUE_MID +
                             (CRSF_CHANNEL_VALUE_STD_MAX - CRSF_CHANNEL_VALUE_STD_MIN) / 2,
                             ChannelData[CRSF_NUM_CHANNELS]);
+    uint32_t separateChannels[CRSF_NUM_CHANNELS + CRSF_EXTRA_CHANNELS]{};
+    ChannelData[CRSF_NUM_CHANNELS] = 77;
+    MultiSwitch bridgeSwitch;
+    bridgeSwitch.decode(channels + 5, 19, false, separateChannels);
+    TEST_ASSERT_EQUAL_UINT32(77, ChannelData[CRSF_NUM_CHANNELS]);
+    TEST_ASSERT_EQUAL_UINT32(CRSF_CHANNEL_VALUE_MID +
+                            (CRSF_CHANNEL_VALUE_STD_MAX - CRSF_CHANNEL_VALUE_STD_MIN) / 2,
+                            separateChannels[CRSF_NUM_CHANNELS]);
+    TEST_ASSERT_EQUAL_UINT8(2, bridgeSwitch.channelFlags());
     TEST_ASSERT_EQUAL_UINT(2, received);
 }

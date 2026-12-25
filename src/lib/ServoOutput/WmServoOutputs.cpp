@@ -2,6 +2,7 @@
 
 #include "WmServoOutputs.h"
 #include "ServoOutputDrive.h"
+#include "../../src/wm_rx_output.h"
 
 #if defined(WMEXTENSION) && !defined(HAS_WM_MULTISWITCH)
 #include "../../src/rx_wmextension.h"
@@ -211,8 +212,8 @@ void update(uint32_t now, const Context &ctx, uint32_t failsafeTimeoutMs)
         if (!configured) statusPin = UNDEF_PIN;
     }
     const bool valid = wired ? connectionState < MODE_STATES && WmMultiSwitch::uartConnected(now) :
-        connectionState == connected && connectionHasModelMatch && teamraceHasModelMatch &&
-        getLq() != 0 && ctx.lastUpdate && now - ctx.lastUpdate <= failsafeTimeoutMs;
+        WmRxOutput::connected() && WmRxOutput::modelMatched() && teamraceHasModelMatch &&
+        WmRxOutput::linkQualityValid() && ctx.lastUpdate && now - ctx.lastUpdate <= failsafeTimeoutMs;
     static bool wiredStarted = false;
     if (wired && !wiredStarted)
     {

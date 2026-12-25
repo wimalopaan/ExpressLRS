@@ -11,8 +11,8 @@
 #include "devWIFI.h"
 #include "SecondarySerial.h"
 #include "../wm_rx_channels.h"
-#if defined(WMEXTENSION) && defined(WMMULTISWITCH) && defined(PLATFORM_ESP32)
 #include "devServoOutput.h"
+#if defined(WMEXTENSION) && defined(WMMULTISWITCH) && defined(PLATFORM_ESP32)
 #include "RxRadioMode.h"
 #endif
 
@@ -36,8 +36,10 @@ typedef struct devserial_ctx_s {
   uint8_t protocol;
   uint32_t outputPins;
   bool frameAvailable;
+  bool bridgeFrameAvailable;
   bool frameMissed;
   connectionState_e lastConnectionState;
+  bool lastOutputConnected;
   uint8_t lastTeamracePosition;
   teamraceOutputInhibitState_e teamraceOutputInhibitState;
 } devserial_ctx_t;
@@ -137,6 +139,7 @@ static int start(devserial_ctx_t *ctx)
     ctx->protocol = getProtocol(ctx);
     ctx->outputPins = getOutputPins(ctx);
     ctx->lastConnectionState = disconnected;
+    ctx->lastOutputConnected = false;
     return DURATION_IMMEDIATELY;
 }
 
@@ -159,14 +162,16 @@ static int event(devserial_ctx_t *ctx)
 
     if ((*(ctx->io)) != nullptr)
     {
-        if (ctx->lastConnectionState != connectionState)
+        const bool outputConnected = WmRxOutput::connected();
+        if (ctx->lastConnectionState != connectionState || ctx->lastOutputConnected != outputConnected)
         {
-            (*(ctx->io))->setFailsafe(connectionState == disconnected);
+            (*(ctx->io))->setFailsafe(WmRxOutput::failsafe());
         }
         (*(ctx->io))->event();
     }
 
     ctx->lastConnectionState = connectionState;
+    ctx->lastOutputConnected = WmRxOutput::connected();
 
     if (connectionState == wifiUpdate)
     {
@@ -188,13 +193,13 @@ static int event(devserial_ctx_t *ctx)
 /***
  * @brief: Convert the current TeamraceChannel value to the appropriate config value for comparison
 */
-static uint8_t teamraceChannelToConfigValue()
+static uint8_t teamraceChannelToConfigValue(const uint32_t *channelData)
 {
     // SWITCH3b is 1,2,3,4,5,6,x,Mid
     //             0 1 2 3 4 5    7
     // Config values are Disabled,1,2,3,Mid,4,5,6
     //                      0     1 2 3  4  5 6 7
-    uint8_t retVal = CRSF_to_SWITCH3b(ChannelData[config.GetTeamraceChannel()]);
+    uint8_t retVal = CRSF_to_SWITCH3b(channelData[config.GetTeamraceChannel()]);
     switch (retVal)
     {
         case 0: // passthrough
@@ -217,16 +222,19 @@ static uint8_t teamraceChannelToConfigValue()
  * @brief: Determine if FrameAvailable and it should be sent to FC
  * @return: TRUE if a new frame is available and should be processed
 */
-static bool confirmFrameAvailable(devserial_ctx_t *ctx)
+static bool confirmFrameAvailable(devserial_ctx_t *ctx, const uint32_t *channelData)
 {
     // ModelMatch failure always prevents passing the frame on
-    if (!connectionHasModelMatch)
+    if (!WmRxOutput::modelMatched())
         return false;
 
     constexpr uint8_t CONFIG_TEAMRACE_POS_OFF = 0;
     if (config.GetTeamracePosition() == CONFIG_TEAMRACE_POS_OFF)
     {
         ctx->teamraceOutputInhibitState = troiPass;
+#if defined(WMEXTENSION) && defined(WMESPNOW) && !defined(WMESPNOW_SLAVE)
+        teamraceHasModelMatch = true;
+#endif
         return true;
     }
 
@@ -234,7 +242,7 @@ static bool confirmFrameAvailable(devserial_ctx_t *ctx)
     // troiDisableAwaitConfirm (keep sending channels until the teamracepos stabilizes)
     bool retVal = ctx->teamraceOutputInhibitState < troiInhibit;
 
-    uint8_t newTeamracePosition = teamraceChannelToConfigValue();
+    uint8_t newTeamracePosition = teamraceChannelToConfigValue(channelData);
 
     switch (ctx->teamraceOutputInhibitState)
     {
@@ -298,27 +306,36 @@ static void copyChannelData(uint32_t *localChannelData)
 // so the other path cannot clear the flags before the frame is sent.
 // The flags and ChannelData are updated from ISRs, so callers outside an ISR pass
 // lockFlags to snapshot them atomically.
-static int sendRCData(devserial_ctx_t *ctx, uint32_t *localChannelData, bool lockFlags)
+static int sendRCData(devserial_ctx_t *ctx, uint32_t *localChannelData, bool lockFlags, bool bridge)
 {
+    const bool bridgeStale = bridge && !WmRxOutput::bridgeActive();
     if (lockFlags)
     {
         noInterrupts();
     }
-    const bool missed = ctx->frameMissed;
+    const bool missed = !bridge && ctx->frameMissed;
     ctx->frameMissed = false;
-    const bool available = ctx->frameAvailable;
+    const bool available = bridge ? ctx->bridgeFrameAvailable : ctx->frameAvailable;
     ctx->frameAvailable = false;
+    ctx->bridgeFrameAvailable = false;
     // The flags are only set while ChannelData is complete. If it is incomplete now, it
     // was reset after they were set (re-sync or switch mode change), so they refer to
     // channel values that no longer exist.
-    const bool stale = WmRxChannels::serialFrameStale(ChannelData);
+    const bool stale = bridge ? bridgeStale : WmRxChannels::serialFrameStale(ChannelData);
     if (lockFlags)
     {
-        copyChannelData(localChannelData);
+        if (!bridge)
+            copyChannelData(localChannelData);
         interrupts();
     }
 
-    const bool sendChannels = !stale && available && confirmFrameAvailable(ctx);
+    if (bridge)
+    {
+        for (unsigned i = 0; i < WmRxChannels::serialChannelCount; ++i)
+            if (localChannelData[i] == CRSF_CHANNEL_VALUE_UNSET)
+                localChannelData[i] = CRSF_CHANNEL_VALUE_EXT_MIN;
+    }
+    const bool sendChannels = !stale && available && confirmFrameAvailable(ctx, localChannelData);
     const bool reportMissed = !stale && missed;
     return (*(ctx->io))->sendRCFrame(sendChannels, reportMissed, localChannelData);
 }
@@ -333,7 +350,7 @@ void sendImmediateRC()
 {
     // HardwareSerial takes a FreeRTOS lock. WiFi keeps the UARTs live,
     // but moves CRSF output out of the radio timer ISR.
-    if (wifiModeActive || connectionState == serialUpdate)
+    if (wifiModeActive || connectionState == serialUpdate || WmRxOutput::bridgeActive())
     {
         return;
     }
@@ -355,9 +372,31 @@ void sendImmediateRC()
     {
         if (sendsImmediateRC(&ctx))
         {
-            sendRCData(&ctx, localChannelData, false);
+            sendRCData(&ctx, localChannelData, false, false);
         }
     }
+}
+
+void sendImmediateBridgeRC()
+{
+    WORD_ALIGNED_ATTR uint32_t localChannelData[WmRxChannels::serialChannelCount];
+    if (!WmRxOutput::copyBridgeChannels(localChannelData))
+        return;
+
+    noInterrupts();
+    for (auto &ctx : serialCtx)
+        ctx.bridgeFrameAvailable = true;
+    interrupts();
+#if defined(OPT_HAS_SERVO_OUTPUT)
+    if (OPT_HAS_SERVO_OUTPUT)
+        servoNewChannelsAvailable();
+#endif
+
+    if (wifiModeActive || connectionState == serialUpdate)
+        return;
+    for (auto &ctx : serialCtx)
+        if (sendsImmediateRC(&ctx))
+            sendRCData(&ctx, localChannelData, true, true);
 }
 
 void handleSerialIO()
@@ -390,7 +429,8 @@ static int timeout(devserial_ctx_t *ctx)
     }
 
     WORD_ALIGNED_ATTR uint32_t localChannelData[WmRxChannels::serialChannelCount];
-    return sendRCData(ctx, localChannelData, true);
+    const bool bridge = WmRxOutput::copyBridgeChannels(localChannelData);
+    return sendRCData(ctx, localChannelData, true, bridge);
 }
 
 template<int N> static int startN() { return start(&serialCtx[N]); }

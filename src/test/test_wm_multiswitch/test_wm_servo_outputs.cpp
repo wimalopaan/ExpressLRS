@@ -20,6 +20,9 @@ int gpioMode[32], gpioValue[32], gpioWrites[32];
 unsigned allocations, releases, dutyWrites, pulseWrites;
 int lastDuty, lastPulse;
 bool uartValid, pwmEnabled;
+#if defined(WMESPNOW) && !defined(WMESPNOW_SLAVE)
+bool bridgeActive;
+#endif
 uint8_t lq = 100;
 unsigned updates, commands;
 bool updateValid;
@@ -72,6 +75,13 @@ connectionState_e connectionState = disconnected;
 bool connectionHasModelMatch = true;
 bool teamraceHasModelMatch = true;
 uint8_t getLq() { return lq; }
+
+#if defined(WMESPNOW) && !defined(WMESPNOW_SLAVE)
+namespace WmRxOutput
+{
+bool bridgeActive() { return ::bridgeActive; }
+}
+#endif
 
 namespace WmMultiSwitch
 {
@@ -190,6 +200,14 @@ void wmServoOutputsPreservePinOwnershipAndUpdates()
     lq = 0;
     update(1000, ctx, 1000);
     TEST_ASSERT_FALSE(updateValid);
+#if defined(WMESPNOW) && !defined(WMESPNOW_SLAVE)
+    connectionState = disconnected;
+    bridgeActive = true;
+    update(1000, ctx, 1000);
+    TEST_ASSERT_TRUE(updateValid);
+    bridgeActive = false;
+    connectionState = connected;
+#endif
     lq = 100;
     connectionHasModelMatch = false;
     update(1000, ctx, 1000);

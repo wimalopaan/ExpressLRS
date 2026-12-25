@@ -52,9 +52,17 @@ private:
     EspNowChannelScan channelScan;
     std::atomic<uint8_t> lockedChannel{0};
     uint32_t channelStarted = 0;
+#if defined(WMCRSF_CHAN_EXT)
+    uint32_t lastExtendedChannels = 0;
+    bool haveExtendedChannels = false;
+#endif
     void scanForMaster(uint32_t now);
 #else
     EspNowMasterLink link;
+    std::set<crsf_addr_e> controlOrigins;
+    uint32_t controlGeneration = 0;
+    uint8_t controlPeer = EspNowProtocol::NoSlot;
+    bool controlActive = false;
 #endif
     EspNowRadio radio;
     EspNowEvents events;
@@ -84,7 +92,7 @@ private:
 
     // Role specific, implemented in rx_espnow_master.cpp or rx_espnow_slave.cpp.
     void prepareTick();
-    void deliver(EspNowProtocol::Frame &frame);
+    void deliver(EspNowProtocol::Frame &frame, uint32_t receivedAt);
     void updateConnection(const uint32_t now);
     void updatePeers();
 };
