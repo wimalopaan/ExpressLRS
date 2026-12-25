@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 140" role="img" aria-labelledby="title description">
   <title id="title">ESP-NOW-Topologie</title>
-  <desc id="description">Der Handsender sendet über ELRS-Funk zum Empfänger. Dieser dient als ESP-NOW-Master für bis zu vier Slaves.</desc>
+  <desc id="description">Der Handsender sendet über ELRS-Funk zum Empfänger. Dieser dient als ESP-NOW-Master für bis zu drei RX-Slaves.</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
       <path d="M0 0 L10 5 L0 10 Z" fill="#334155"/>
@@ -25,7 +25,7 @@
     <g font-size="15">
       <text x="110" y="102">ELRS-TX</text>
       <text x="420" y="102">ESP-NOW-Master</text>
-      <text x="730" y="102">bis zu vier</text>
+      <text x="730" y="102">bis zu drei</text>
       <text x="265" y="69">ELRS-Funk</text>
       <text x="575" y="69">ESP-NOW</text>
     </g>

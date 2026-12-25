@@ -62,6 +62,7 @@ private:
     std::set<crsf_addr_e> controlOrigins;
     uint32_t controlGeneration = 0;
     uint8_t controlPeer = EspNowProtocol::NoSlot;
+    bool controlPaired = false;
     bool controlActive = false;
 #endif
     EspNowRadio radio;

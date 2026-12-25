@@ -9,6 +9,9 @@
 #include "WmTxBridgeLed.h"
 #include "WmTxEspNow.h"
 #endif
+#elif defined(TARGET_RX) && defined(WMEXTENSION) && defined(WMESPNOW) && !defined(WMESPNOW_SLAVE)
+#include "WmRxBridgeLed.h"
+#include "../../src/wm_rx_output.h"
 #endif
 
 constexpr uint8_t LEDSEQ_RADIO_FAILED[] = { 20, 100 }; // 200ms on, 1000ms off
@@ -25,6 +28,53 @@ static uint8_t _count;
 static uint8_t _counter = 0;
 static bool hasRGBLeds = false;
 static bool hasGBLeds = false;
+
+#if defined(TARGET_RX) && defined(WMEXTENSION) && defined(WMESPNOW) && !defined(WMESPNOW_SLAVE)
+static bool receiverBridgeDisplayed = false;
+static int event();
+
+static WmRxBridgeLed::State receiverBridgeState()
+{
+    return WmRxBridgeLed::select(connectionState == disconnected, InBindingMode, wifiModeActive,
+                                 WmRxOutput::controlPaired(), WmRxOutput::bridgeActive());
+}
+
+static int receiverBridgeLED(WmRxBridgeLed::State state)
+{
+    receiverBridgeDisplayed = true;
+    const bool active = state == WmRxBridgeLed::State::Active;
+    const bool on = WmRxBridgeLed::ledOn(state, millis());
+    if (hasRGBLeds)
+    {
+        digitalWrite(GPIO_PIN_LED_RED, !active && on ? HIGH : LOW);
+        digitalWrite(GPIO_PIN_LED_GREEN, active && on ? HIGH : LOW);
+        digitalWrite(GPIO_PIN_LED_BLUE, LOW);
+    }
+    else
+    {
+        const bool red = GPIO_PIN_LED_RED != UNDEF_PIN;
+        const bool green = GPIO_PIN_LED_GREEN != UNDEF_PIN;
+        if (red)
+            digitalWrite(GPIO_PIN_LED_RED, (on && (!active || !green)) ^ GPIO_LED_RED_INVERTED);
+        if (green)
+            digitalWrite(GPIO_PIN_LED_GREEN, (on && (active || !red)) ^ GPIO_LED_GREEN_INVERTED);
+        if (GPIO_PIN_LED_BLUE != UNDEF_PIN)
+            digitalWrite(GPIO_PIN_LED_BLUE, (on && !red && !green) ^ GPIO_LED_BLUE_INVERTED);
+    }
+    return active ? DURATION_NEVER : 50;
+}
+
+static void clearReceiverBridgeLED()
+{
+    if (GPIO_PIN_LED_RED != UNDEF_PIN)
+        digitalWrite(GPIO_PIN_LED_RED, hasRGBLeds ? LOW : LOW ^ GPIO_LED_RED_INVERTED);
+    if (GPIO_PIN_LED_GREEN != UNDEF_PIN)
+        digitalWrite(GPIO_PIN_LED_GREEN, hasRGBLeds ? LOW : LOW ^ GPIO_LED_GREEN_INVERTED);
+    if (GPIO_PIN_LED_BLUE != UNDEF_PIN)
+        digitalWrite(GPIO_PIN_LED_BLUE, hasRGBLeds ? LOW : LOW ^ GPIO_LED_BLUE_INVERTED);
+    receiverBridgeDisplayed = false;
+}
+#endif
 
 #if defined(TARGET_TX) && defined(WMEXTENSION) && defined(WMESPNOW)
 static int bridgeLED()
@@ -110,6 +160,13 @@ static int timeout()
     if (WmTxEspNow::bridgeMode() && connectionState < FAILURE_STATES)
         return bridgeLED();
 #endif
+#if defined(TARGET_RX) && defined(WMEXTENSION) && defined(WMESPNOW) && !defined(WMESPNOW_SLAVE)
+    const auto bridge = receiverBridgeState();
+    if (bridge != WmRxBridgeLed::State::Normal)
+        return receiverBridgeLED(bridge);
+    if (receiverBridgeDisplayed)
+        return event();
+#endif
     return updateLED();
 }
 
@@ -146,6 +203,13 @@ static int event()
 #if defined(TARGET_TX) && defined(WMEXTENSION) && defined(WMESPNOW)
     if (WmTxEspNow::bridgeMode() && connectionState < FAILURE_STATES)
         return bridgeLED();
+#endif
+#if defined(TARGET_RX) && defined(WMEXTENSION) && defined(WMESPNOW) && !defined(WMESPNOW_SLAVE)
+    const auto bridge = receiverBridgeState();
+    if (bridge != WmRxBridgeLed::State::Normal)
+        return receiverBridgeLED(bridge);
+    if (receiverBridgeDisplayed)
+        clearReceiverBridgeLED();
 #endif
     #if defined(TARGET_TX)
         setPowerLEDs();
