@@ -192,6 +192,11 @@ public:
     uint8_t GetPTRStartChannel() const { return m_model->ptrStartChannel; }
     uint8_t GetPTREnableChannel() const { return m_model->ptrEnableChannel; }
 
+#if defined(WMEXTENSION) && defined(WMESPNOW)
+    uint8_t GetBridgeEspNowPower();
+    bool SetBridgeEspNowPower(uint8_t power);
+#endif
+
 #if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
     const tx_config_t::analog_calibration_t::chan_calib& GetCalibration(const uint8_t ch) const { return m_config.calibration.channels[ch]; }
     void SetCalibration(const uint8_t ch, const tx_config_t::analog_calibration_t::chan_calib& calib, const bool setModified = true) { 

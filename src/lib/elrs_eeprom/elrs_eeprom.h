@@ -11,7 +11,7 @@ public:
     void Begin();
     uint8_t ReadByte(const uint32_t address);
     void WriteByte(const uint32_t address, const uint8_t value);
-    void Commit();
+    bool Commit();
 
     // The extEEPROM lib that we use for STM doesn't have the get and put templates
     // These templates need to be reimplemented here

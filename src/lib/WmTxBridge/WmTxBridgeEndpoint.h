@@ -3,13 +3,14 @@
 #include "CRSFEndpoint.h"
 #include "deferred.h"
 #include "options.h"
+#include "WmTxBridgeSettings.h"
 
 class WmTxBridgeEndpoint final : public CRSFEndpoint
 {
 public:
     WmTxBridgeEndpoint() : CRSFEndpoint(CRSF_ADDRESS_ESPNOW_BRIDGE) {}
 
-    void begin(void (*startWifi)())
+    void begin(void (*startWifi)(), uint8_t configuredPower, bool (*savePower)(uint8_t))
     {
         registerParameter(&linkStatus);
         registerParameter(&firmwareVersion);
@@ -40,6 +41,17 @@ public:
                 break;
             }
         });
+        setUint8Value(&power, configuredPower);
+        registerParameter(&power, [this, savePower](propertiesCommon *, uint8_t value) {
+            if (savePower(value))
+            {
+                setUint8Value(&power, value);
+                setStringValue(&pending, "Apply on reboot");
+            }
+            else
+                setStringValue(&pending, "Save failed");
+        });
+        registerParameter(&pending);
     }
 
     bool process(const crsf_header_t *message, const bool connected)
@@ -75,5 +87,9 @@ private:
     stringParameter linkStatus{{"Link", CRSF_INFO}, "Searching"};
     stringParameter firmwareVersion{{"Version", CRSF_INFO}, version};
     commandParameter wifiCommand{{"Enable WiFi", CRSF_COMMAND}, lcsIdle, ""};
+    int8Parameter power{{"TX Power Limit", CRSF_UINT8},
+                        {{WmTxBridgeSettings::DefaultTxDbm, WmTxBridgeSettings::MinTxDbm,
+                          WmTxBridgeSettings::MaxTxDbm}}, "dBm"};
+    stringParameter pending{{"Changes", CRSF_INFO}, "Apply on reboot"};
     uint32_t wifiRequest = 0;
 };
