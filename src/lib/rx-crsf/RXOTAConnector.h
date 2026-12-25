@@ -20,6 +20,9 @@ class RXOTAConnector : public CRSFConnector {
 public:
     RXOTAConnector();
     void forwardMessage(const crsf_header_t *message) override;
+#if defined(WMEXTENSION) && defined(WMESPNOW) && defined(TARGET_RX) && !defined(WMESPNOW_SLAVE)
+    bool forwardsTo(crsf_addr_e address) override;
+#endif
 
     bool GetNextPayload(uint8_t* nextPayloadSize, uint8_t *payloadData);
     uint8_t GetFifoFullPct() const { return (TELEMETRY_FIFO_SIZE - messagePayloads.free()) * 100 / TELEMETRY_FIFO_SIZE; }

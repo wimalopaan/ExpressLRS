@@ -1,3 +1,4 @@
+#undef WMEXTENSION
 #include <cstdint>
 #include <cstring>
 #include <vector>
@@ -18,6 +19,9 @@
 void test_wm_sumd3_cycle_and_switches();
 void test_wm_rx_channel_availability();
 void test_wm_rx_serial_frame_freshness();
+void test_wm_rx_bridge_rf_priority_is_latched_until_reboot();
+void test_wm_rx_bridge_model_timeout_and_new_session();
+void test_wm_rx_bridge_extended_channels_and_origins_expire();
 
 connectionState_e connectionState = disconnected;
 bool connectionHasModelMatch = false;
@@ -305,5 +309,8 @@ int main(int argc, char **argv)
     RUN_TEST(test_wm_sumd3_cycle_and_switches);
     RUN_TEST(test_wm_rx_channel_availability);
     RUN_TEST(test_wm_rx_serial_frame_freshness);
+    RUN_TEST(test_wm_rx_bridge_rf_priority_is_latched_until_reboot);
+    RUN_TEST(test_wm_rx_bridge_model_timeout_and_new_session);
+    RUN_TEST(test_wm_rx_bridge_extended_channels_and_origins_expire);
     return UNITY_END();
 }

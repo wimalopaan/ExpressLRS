@@ -2,6 +2,7 @@
 #include "config.h"
 #include "crsf_protocol.h"
 #include "device.h"
+#include "../wm_rx_output.h"
 
 #if defined(TARGET_RX)
 
@@ -29,8 +30,8 @@ extern RXEndpoint crsfReceiver;
 uint32_t SerialSBUS::sendRCFrame(bool frameAvailable, bool frameMissed, uint32_t *channelData)
 {
     static auto sendPackets = false;
-    bool effectivelyFailsafed = failsafe || (!connectionHasModelMatch) || (!teamraceHasModelMatch);
-    if ((effectivelyFailsafed && config.GetFailsafeMode() == FAILSAFE_NO_PULSES) || (!sendPackets && connectionState != connected))
+    bool effectivelyFailsafed = failsafe || !WmRxOutput::modelMatched() || !teamraceHasModelMatch;
+    if ((effectivelyFailsafed && config.GetFailsafeMode() == FAILSAFE_NO_PULSES) || (!sendPackets && !WmRxOutput::connected()))
     {
         return UNCONNECTED_CALLBACK_INTERVAL_MS;
     }

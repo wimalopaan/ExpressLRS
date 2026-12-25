@@ -2,6 +2,7 @@
 
 #include "OTA.h"
 #include "common.h"
+#include "wm_rx_output.h"
 
 #if defined(WMEXTENSION) && defined(WMESPNOW) && defined(WMESPNOW_SLAVE)
 #include "RxRadioMode.h"
@@ -15,8 +16,10 @@ static constexpr unsigned serialChannelCount = CRSF_NUM_CHANNELS + CRSF_EXTRA_CH
 static constexpr unsigned serialChannelCount = CRSF_NUM_CHANNELS;
 #endif
 
-static inline bool channelInCurrentMode(uint8_t channel, const uint32_t *channelData)
+static inline bool channelInCurrentMode(uint8_t channel, const uint32_t *channelData, bool bridge = false)
 {
+    if (bridge)
+        return channelData[channel] != CRSF_CHANNEL_VALUE_UNSET;
 #if defined(WMEXTENSION) && defined(WMESPNOW) && defined(WMESPNOW_SLAVE)
     if (isEspNowSlaveMode())
         return channelData[channel] != CRSF_CHANNEL_VALUE_UNSET;
@@ -26,8 +29,18 @@ static inline bool channelInCurrentMode(uint8_t channel, const uint32_t *channel
     return OtaIsChannelInCurrentMode(channel);
 }
 
-static inline uint32_t appendExtendedChannels(uint32_t channels, const uint32_t *channelData)
+static inline uint32_t appendExtendedChannels(uint32_t channels, const uint32_t *channelData, bool bridge = false)
 {
+#if defined(WMEXTENSION)
+    if (bridge)
+    {
+        for (uint8_t ch = CRSF_NUM_CHANNELS; ch < serialChannelCount; ++ch)
+            if (channelData[ch] != CRSF_CHANNEL_VALUE_UNSET)
+                channels |= 1U << ch;
+        return channels;
+    }
+#endif
+    (void)bridge;
 #if defined(WMEXTENSION) && defined(WMCRSF_CHAN_EXT)
     if (OtaIsFullRes && OtaSwitchModeCurrent == smHybridOr16ch)
     {

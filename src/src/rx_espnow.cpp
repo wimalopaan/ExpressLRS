@@ -7,6 +7,9 @@
 #include "common.h"
 #include "config.h"
 #include "logging.h"
+#if !defined(WMESPNOW_SLAVE)
+#include "wm_rx_output.h"
+#endif
 
 extern RxConfig config;
 
@@ -74,8 +77,18 @@ void EspNowConnector::forwardMessage(const crsf_header_t *const message)
         return;
     }
 #if !defined(WMESPNOW_SLAVE)
-    if (!link.allowsDownlink(message->type))
+    if (!link.allowsDownlink(message->type) && !WmRxOutput::controlPaired())
         return;
+    if (message->type >= CRSF_FRAMETYPE_DEVICE_PING)
+    {
+        uint32_t generation;
+        const auto *extended = reinterpret_cast<const crsf_ext_header_t *>(message);
+        if (WmRxOutput::controlAddressGeneration(extended->dest_addr, generation))
+        {
+            events.pushControlFrame(generation, data, size);
+            return;
+        }
+    }
 #endif
     events.pushFrame(data, size);
 }
@@ -143,6 +156,10 @@ void EspNowConnector::stop()
         radio.stop();
     }
     state = State::Stopped;
+#if !defined(WMESPNOW_SLAVE)
+    link.setControlAllowed(false);
+    updateConnection(micros());
+#endif
 }
 
 void EspNowConnector::poll()
@@ -213,7 +230,19 @@ void EspNowConnector::processQueuedEvents()
         switch (event.type)
         {
         case EspNowEvents::Type::Frame:
-            link.enqueue(event.data.data(), event.size);
+            if (!link.enqueue(event.data.data(), event.size))
+                ERRLN("ESP-NOW frame could not be queued");
+            break;
+        case EspNowEvents::Type::ControlFrame:
+#if !defined(WMESPNOW_SLAVE)
+            if (event.time == link.controlGeneration() && WmRxOutput::controlPaired())
+            {
+                if (!link.enqueueForControl(event.data.data(), event.size))
+                    ERRLN("ESP-NOW frame could not be queued for control");
+            }
+            else
+                ERRLN("ESP-NOW discarded frame from an expired control session");
+#endif
             break;
         case EspNowEvents::Type::Received:
 #if defined(WMESPNOW_SLAVE)
@@ -231,7 +260,7 @@ void EspNowConnector::processQueuedEvents()
         updateConnection(micros());
         EspNowProtocol::Frame frame;
         while (link.popFrame(frame))
-            deliver(frame);
+            deliver(frame, event.time);
     }
 }
 

@@ -1,0 +1,279 @@
+= ExpressLRS ESP-NOW-Protokoll V6
+:lang: de
+:toc:
+:toc-title: Inhalt
+:toclevels: 3
+
+Dieses Dokument beschreibt die Implementierung in `EspNowProtocol`,
+`EspNowMasterLink` und `EspNowSlaveLink`. Sie verwendet ausschließlich das
+hier beschriebene V6-Format. V1 bis V5 und das frühere TX-Profil V1 werden
+nicht unterstützt. Auch ältere V6-Firmware ohne die hier beschriebenen
+Discovery-Flags ist nicht kompatibel.
+
+*Status:* Funkverhalten, End-to-End-Kommunikation und Failsafe sind noch
+nicht auf Hardware geprüft. Bis dahin nicht im Flug verwenden.
+
+== Teilnehmer und Konfiguration
+
+Der ESP-NOW-Master steuert Discovery und Polling; die Rolle sagt nichts über
+die Richtung der RC-Daten aus.
+
+[options="header"]
+|===
+| Gerät | ESP-NOW-Rolle | Build-Optionen
+| RX-Master mit HF | Master für RX-Slaves und eine optionale Bridge | `WMEXTENSION`, `WMESPNOW`
+| TX-Modul | Master ausschließlich für eine Bridge | `WMEXTENSION`, `WMESPNOW`
+| USB-Bridge, TX-Target ohne HF-Pins | Control-Slave | `WMEXTENSION`, `WMESPNOW`, `WMESPNOW_BRIDGE`
+| RX-Slave ohne HF-Pins | Receiver-Slave | `WMEXTENSION`, `WMESPNOW`, `WMESPNOW_SLAVE`
+|===
+
+Die Optionen werden als `-D`-Build-Flags angegeben. Alle Teilnehmer einer
+Gruppe benötigen dieselbe sechs Byte lange UID, normalerweise durch dieselbe
+Binding Phrase. Die Bridge sucht automatisch nach einem verfügbaren TX- oder
+RX-Master. Gibt es mehrere geeignete Master, ist keine feste Priorität
+garantiert. Nach Verbindungsverlust sucht sie erneut.
+
+Ein RX-Master hat drei Receiver-Slots `0..2` und einen Control-Slot `3`. Ein
+TX-Master nimmt nur den Control-Slot an. `0xff` bedeutet „kein Slot“. Ein
+mit `WMESPNOW_SLAVE` gebauter RX mit vollständig konfigurierten HF-Pins
+verwendet OTA statt der ESP-NOW-Slave-Rolle; unvollständige
+HF-Pinkonfigurationen sind ungültig.
+
+Für erweiterte Kanäle wird zusätzlich `WMCRSF_CHAN_EXT` auf den beteiligten
+Geräten benötigt. `WMMULTISWITCH` ist unabhängig davon optional und auf
+ESP32-Empfängern verfügbar.
+
+== Funk und Kanalwahl
+
+ESP-NOW verwendet den Wi-Fi-Station-Modus mit fester PHY-Rate von 6 Mbit/s.
+Der Master bleibt auf seinem konfigurierten Wi-Fi-Kanal. Receiver-Slaves und
+Bridge scannen den vom Wi-Fi-Ländercode erlaubten Bereich, höchstens
+Kanal 13. Die Verweildauer beträgt nominal 250 ms pro Kanal für RX-Slaves
+und 200 ms für die Bridge; ein laufender Sendevorgang wird nicht durch
+einen Kanalwechsel unterbrochen.
+
+`WMESPNOW_CHANNEL` und `WMESPNOW_TX_DBM` bestimmen die RX-Standardwerte.
+Gespeicherte RX-Einstellungen können sie nach einem Neustart überschreiben.
+`WMTX_ESPNOW_CHANNEL` bestimmt den TX-Master-Kanal und den ersten
+Bridge-Suchkanal; `WMTX_ESPNOW_TX_DBM` bestimmt deren Sendeleistung.
+Standardwerte sind Kanal 1 und 10 dBm. Der zulässige Kanalbereich hängt von
+der Ländereinstellung ab. `WMTX_ESPNOW_UART_BAUD` setzt die Baudrate des
+seriellen Bridge-Anschlusses, standardmäßig 400000.
+
+== Paketformat
+
+Ein ESP-NOW-Nutzdatenpaket ist höchstens 138 Byte lang. Alle mehrbyteigen
+Ganzzahlen sind *Little-Endian*. Die Sender-MAC stammt aus dem
+ESP-NOW-Empfangsereignis, nicht aus diesem gemeinsamen Header.
+
+[options="header"]
+|===
+| Offset | Länge | Feld
+| 0 | 2 | Kennung `45 4e` (`EN`)
+| 2 | 1 | Version `06`
+| 3 | 1 | Pakettyp
+| 4 | 6 | UID
+| 10 | 4 | Master-Sitzungs-ID
+| 14 | 2 | Sequenznummer
+| 16 | 1 | Flags
+|===
+
+[options="header"]
+|===
+| Typ | Wert | Richtung und Ziel
+| `Cycle` | `01` | Master an registrierten Slave, Unicast
+| `Reply` | `02` | registrierter Slave an Master, Unicast
+| `Join` | `03` | nicht registrierter Slave, Broadcast
+| `Discovery` | `04` | Master, Broadcast
+|===
+
+Die Sequenz wird für jeden Master-Poll beziehungsweise jede Discovery
+erhöht. `Join` und `Reply` übernehmen Sitzung und Sequenz des auslösenden
+Masterpakets. Der Master prüft beide Werte und seine MAC-Adresse in der
+Antwort. Ein Slave verwirft veraltete oder doppelte Mastersequenzen und
+akzeptiert während einer aktiven Masterverbindung keinen anderen Master.
+
+=== Flags, Offset 16
+
+[options="header"]
+|===
+| Maske | Bedeutung
+| `0x01` | Kanalstatus. Bei `Cycle` muss das Bit genau dann gesetzt sein, wenn die Kanalmaske ungleich null ist.
+| `0x02` | Control-Rolle bei `Join` und `Reply`; unset bedeutet Receiver. Bei `Discovery` und `Cycle` muss das Bit null sein.
+| `0x04` | Nur bei `Discovery`: Der Master erlaubt Control und der Control-Slot ist frei.
+| `0x08` | Nur bei `Discovery`: Der Master nimmt ausschließlich Control-Slaves an.
+| `0xf0` | Reserviert; muss null sein.
+|===
+
+Ein Control-Slave ignoriert Discoverys ohne `0x04`. Ein Receiver-Slave
+ignoriert Discoverys mit `0x08`. Ein bereits registrierter Control-Slave
+wird trotz belegten Slots weiterhin per Unicast gepollt. Wird der Slot
+wieder frei, kann der Master erneut `0x04` ankündigen.
+
+Beispiel einer Control-only-Discovery mit UID `01:02:03:04:05:06`,
+Sitzung `0x78563412` und Sequenz `0xabcd`:
+
+[source,text]
+----
+45 4e 06 04  01 02 03 04 05 06  12 34 56 78  cd ab  0c
+----
+
+=== Typabhängige Felder
+
+`Discovery` besteht ausschließlich aus dem 17-Byte-Header.
+
+`Cycle` besitzt nach dem Header:
+
+[options="header"]
+|===
+| Offset | Länge | Feld
+| 17 | 1 | Zielslot `0..3`
+| 18 | 2 | Gültigkeitsmaske der 16 Basiskanäle
+| 20 | variabel | CRSF-Frames
+|===
+
+Für Receiver-Slots `0..2` steht zuerst ein `RC_CHANNELS_PACKED`-Frame,
+gegebenenfalls gefolgt von einem erweiterten Kanalframe und weiteren
+CRSF-Frames. Ist `0x01` nicht gesetzt, werden die übertragenen Basiskanäle
+nicht als gültig übernommen. Ein Control-Poll auf Slot `3` enthält keinen
+Echo-RC-Frame, sondern gegebenenfalls für Control bestimmte CRSF-Frames.
+Seine Kanalmaske kann dennoch den aktuellen Master-Kanalstatus anzeigen.
+
+`Join` und `Reply` besitzen nach dem Header:
+
+[options="header"]
+|===
+| Offset | Länge | Feld
+| 17 | 6 | MAC des angesprochenen Masters
+| 23 | 1 | `0xff` bei `Join`, sonst zugewiesener Slot
+| 24 | variabel | CRSF-Frames bei `Reply`; bei `Join` leer
+|===
+
+Bei `Reply` muss das Control-Rollenbit genau für Slot `3` gesetzt sein.
+`Join` ist exakt 24 Byte lang. Der Master weist den Slot beim Annehmen der
+Anmeldung zu; der Slave erfährt ihn durch seinen ersten adressierten
+`Cycle`.
+
+=== CRSF-Daten und Kanalmaske
+
+Ein CRSF-Frame enthält Adresse, Längenbyte, Typ, Nutzdaten und CRC;
+seine Gesamtlänge ist `Längenbyte + 2`, höchstens 64 Byte. Die CRC-8 wird
+über Typ und Nutzdaten mit Polynom `0xd5` geprüft. Ein ungültiger oder
+abgeschnittener Frame verwirft das Paket.
+
+In `Cycle` für Control und in `Reply` von Control steht vor *jedem*
+CRSF-Frame eine vier Byte lange, von null verschiedene Frame-ID in
+Little-Endian. In `Cycle` für Receiver und `Reply` von Receiver stehen die
+CRSF-Frames ohne ID-Präfix. Das Präfix ist kein Bestandteil des
+CRSF-Frames. Ein Receiver-Reply enthält höchstens 64 Byte CRSF-Payload
+insgesamt; ein Control-Reply kann bis zur Paketgrenze von 138 Byte
+einschließlich Header und ID-Präfixen enthalten.
+
+Der Basiskanalframe hat Typ `0x16` und enthält 16 aufeinanderfolgende
+11-Bit-Kanalwerte in 22 Byte, niederwertige Bits zuerst. Der vom Master
+erzeugte Frame hat zusätzlich ein Statusbyte und insgesamt 27 Byte;
+Frames ohne Statusbyte mit 26 Byte werden ebenfalls akzeptiert. Bit `i`
+der Kanalmaske kennzeichnet Kanal `i + 1`; nicht gesetzte Kanäle sind
+ungültig. Ohne Statusbyte oder im CH5-Arming-Modus bestimmt AUX1 den
+Arming-Zustand, sonst das Statusbyte.
+
+Mit `WMCRSF_CHAN_EXT` kann der Control-Slave auch
+`RC_CHANNELS_EXTENDED` (`0x26`) für Kanäle 17–32 senden. Basis- und
+erweiterte Control-Kanalframes besitzen getrennte Latest-only-Caches und
+werden bevorzugt und bei gleichzeitigem Vorliegen abwechselnd gesendet.
+Der RX-Master kann frische erweiterte Bridge-Kanäle an Receiver-Slaves
+weitergeben. Die Frische beider Kanalgruppen wird unabhängig überwacht.
+
+== Ablauf, Zeitlimits und Zuverlässigkeit
+
+. Der Master erzeugt beim Link-Reset eine neue 32-Bit-Sitzungs-ID und
+   wartet zunächst 20 ms, damit alte Antworten auslaufen können.
+. Der Master pollt belegte Slots nacheinander und sendet anschließend eine
+   Discovery. Die nominelle Zyklusperiode beträgt 10 ms (100 Hz);
+   Wartezeiten und MAC-Retries können sie verlängern.
+. Ein nicht registrierter, geeigneter Slave antwortet auf ungefähr jede
+   vierte Discovery mit `Join`. Er verwendet eine zufällige zusätzliche
+   Verzögerung von 0–200 µs. Bei `Cycle` antwortet der zugewiesene Slave
+   mit `Reply`, auch wenn keine CRSF-Daten anstehen.
+. Ein Slave beginnt seine Antwort frühestens 200 µs nach dem Empfang;
+   für den Start stehen danach 600 µs zur Verfügung. Beim Join kommt die
+   zufällige Verzögerung hinzu. Bereits laufende MAC-Retries dürfen
+   anschließend auslaufen.
+. Nach einer Antwort hält der Master eine Schutzzeit von 200 µs ein;
+   ohne Antwort wartet er 20 ms. Nach Discovery beträgt das Antwortfenster
+   1,6 ms. Der Master startet keinen weiteren Sendevorgang, solange der
+   vorherige auf seinen Send-Callback wartet.
+
+Ein Slave betrachtet den Master beziehungsweise seinen letzten adressierten
+`Cycle` nach 100 ms als veraltet und verliert seine Registrierung. Der
+Master entfernt einen Teilnehmer nach 500 ms ohne gültige Antwort.
+Ein fehlender Send-Callback nach 100 ms löst eine Funkwiederherstellung
+aus. Diese Werte sind Implementierungstimeouts, keine garantierten
+End-to-End-Latenzen.
+
+Die Frame-Warteschlangen fassen jeweils bis zu 16 Einträge. Control-Frames
+außer RC werden anhand ihrer IDs innerhalb einer Sitzung dedupliziert;
+hierzu werden die letzten 16 IDs gemerkt. RC-Frames werden nicht auf diese
+Weise dedupliziert. Bei fehlgeschlagenem Send-Callback bleiben ausstehende
+Daten für einen späteren Versuch erhalten. Ein erfolgreicher Send-Callback
+ist *keine* Bestätigung, dass die Anwendung den Inhalt verarbeitet hat:
+Queue-Überlauf, Verbindungsabbruch und Funkfehler können Daten verlieren.
+Beim Sitzungswechsel werden alte Control-Daten und -Antworten verworfen.
+
+== Routing und RX-Sicherheit
+
+Receiver-Slaves verwenden lokal die CRSF-Empfängeradresse `0xec`. Der
+Master übersetzt ihre Ursprungsadresse für adressierte Frames und Heartbeats
+in die Slot-Aliase `0xd0`, `0xd1` und `0xd2`. An einen Alias adressierte
+erweiterte CRSF-Frames werden nur vom entsprechenden Slave angenommen und
+dort wieder auf `0xec` umgesetzt; CRCs werden bei der Adressänderung
+angepasst. Control erhält keinen Alias. Die Control-Ursprungsadressen
+`0xd0..0xd3` sind reserviert und werden vom RX-Master abgewiesen.
+
+Die Bridge reicht CRSF-Konfiguration, Steuerdaten und Telemetrie zwischen
+USB und dem verbundenen Master weiter und stellt gleichzeitig ihr eigenes
+CRSF-Gerät bereit. Der RX-Master kann Control-Frames an Receiver-Slaves
+weiterleiten und Antworten an die Bridge routen. Ohne
+`WMESPNOW_TELEMETRY_BROADCAST` werden gewöhnliche Telemetrie-Frames nicht
+an alle Receiver-Slaves verteilt; Control kann sie dennoch erhalten.
+
+Am RX hat HF Vorrang: Bereits eine _tentative_ HF-Verbindung unterbricht
+die Bridge-Ausgabe. Wurde seit dem Boot eine HF-Verbindung hergestellt,
+bleibt Bridge-Control bis zum RX-Neustart gesperrt, auch nach HF-Verlust
+und unabhängig vom Model-Match. Eine tentative Verbindung, die nicht zur
+HF-Verbindung wird, setzt diese dauerhafte Sperre nicht.
+
+Für Bridge-Ausgabe am RX müssen Control angemeldet und HF frei sein sowie
+frische Basiskanäle vorliegen. Ist am RX eine Modell-ID eingestellt, muss
+der PC pro Control-Sitzung eine passende Modell-ID senden; verglichen
+werden die unteren sechs Bits. RX-Modell-ID `255` deaktiviert den
+Model-Match. Nach einer Modellauswahl ist ein neuer RC-Frame erforderlich.
+Ein während der Suche empfangener Model-Select wird nur für die nächste
+Verbindung vorgemerkt. Bridge-Kanalframes und RX-Bridge-Kanäle verfallen
+nach 100 ms ohne neue Daten; die konfigurierten Ausgangs-/Failsafe-Regeln
+bleiben maßgeblich.
+
+Am normalen TX hat die serielle CRSF-Quelle Vorrang; nach serieller
+Aktivität wartet die ESP-NOW-Quelle mindestens 100 ms. Bei
+`WMRXTX_ANALOG` gelten zusätzlich die bestehende Analog-Startwahl und ihre
+eigenen Regeln.
+
+== Sicherheitsgrenzen
+
+Die UID dient der Gruppenzuordnung, nicht als Authentisierung. Die aktuelle
+Peer-Konfiguration aktiviert keine ESP-NOW-Verschlüsselung; UID und
+Nutzdaten sind nicht vertraulich, und passende Pakete können nicht allein
+anhand der UID als vertrauenswürdig gelten. CRC, MAC- und
+Sequenzprüfungen ersetzen keine kryptografische Authentisierung.
+
+== Implementierung
+
+* link:../src/lib/EspNowLink/EspNowProtocol.h[Paketformat und CRSF-Codec], link:../src/lib/EspNowLink/EspNowProtocol.cpp[Implementierung]
+* link:../src/lib/EspNowLink/EspNowMasterLink.cpp[Master], link:../src/lib/EspNowLink/EspNowSlaveLink.cpp[Slave] und
+  link:../src/lib/EspNowLink/EspNowChannelScan.h[Kanalscan]
+* link:../src/lib/EspNowRadio/EspNowRadio.cpp[Funkinitialisierung]
+* link:../src/src/tx_espnow.cpp[TX und Bridge],
+  link:../src/src/rx_espnow_master.cpp[RX-Master],
+  link:../src/src/rx_espnow_slave.cpp[RX-Slave] und
+  link:../src/src/wm_rx_bridge_state.h[RX-Bridge-Zustand]
+* link:../src/test/test_espnow/test_espnow.cpp[Protokolltests]

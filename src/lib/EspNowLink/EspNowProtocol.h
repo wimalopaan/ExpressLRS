@@ -10,12 +10,11 @@
 
 namespace EspNowProtocol
 {
-// RX retries frames after a failed MAC send without deduplication.
-// TX identifies queued frames so retries are deduplicated within a session;
+// Control frames identify messages for deduplication within a session;
 // this does not guarantee delivery after queue overflow or disconnection.
-constexpr uint8_t Version = 5;
-constexpr uint8_t TxVersion = 1;
+constexpr uint8_t Version = 6;
 constexpr uint8_t MaxSlaves = 4;
+constexpr uint8_t ControlSlot = 3;
 // Slaves use the regular receiver address locally and on air; the master maps
 // it to SlaveAddressBase + slot so that several slaves can be addressed.
 constexpr uint8_t SlaveAddressBase = 0xD0;
@@ -37,10 +36,10 @@ constexpr size_t ReplyHeaderSize = HeaderSize + 6 + 1;
 constexpr size_t MaxReplyPayloadSize = CRSF_MAX_PACKET_LEN;
 constexpr size_t QueueSize = 16;
 
-enum class Profile : uint8_t
+enum class Role : uint8_t
 {
-    Rx,
-    Tx
+    Receiver,
+    Control
 };
 
 using Mac = std::array<uint8_t, 6>;
@@ -64,6 +63,9 @@ struct PacketView
     uint32_t session = 0;
     uint16_t sequence = 0;
     bool channelsValid = false;
+    bool controlAllowed = false;
+    bool controlOnly = false;
+    Role role = Role::Receiver;
     uint16_t channelMask = 0;
     uint8_t slot = NoSlot;
     Mac masterMac{};
@@ -87,7 +89,7 @@ struct Frame
     uint8_t size = 0;
     uint16_t channelMask = 0; // ESP-NOW metadata for the leading RC frame, not part of CRSF.
     uint8_t sourceSlot = NoSlot; // Master receive metadata, not part of CRSF.
-    uint32_t txId = 0;
+    uint32_t frameId = 0;
 };
 
 struct Packet
@@ -103,13 +105,13 @@ struct Packet
         return true;
     }
 
-    bool appendTx(const Frame &frame)
+    bool appendIdentified(const Frame &frame)
     {
-        if (frame.txId == 0 || frame.size == 0 || frame.size > frame.data.size() ||
+        if (frame.frameId == 0 || frame.size == 0 || frame.size > frame.data.size() ||
             size_t(size) + 4 + frame.size > data.size())
             return false;
         for (unsigned i = 0; i < 4; ++i)
-            data[size++] = frame.txId >> (8 * i);
+            data[size++] = frame.frameId >> (8 * i);
         std::memcpy(data.data() + size, frame.data.data(), frame.size);
         size += frame.size;
         return true;
@@ -120,7 +122,7 @@ struct Packet
     uint8_t size = 0;
 };
 
-struct TxReceivedIds
+struct ReceivedIds
 {
     bool contains(const uint32_t id) const
     {
@@ -189,8 +191,8 @@ uint8_t slaveAddress(const uint8_t slot);
 bool validFrame(const uint8_t *const data, const size_t size);
 void updateCrc(Frame &frame);
 bool validateFrames(const uint8_t *data, size_t size);
-bool validateTxFrames(const uint8_t *data, size_t size);
-bool isTxRcFrame(uint8_t type);
+bool validateIdentifiedFrames(const uint8_t *data, size_t size);
+bool isControlRcFrame(uint8_t type);
 // Packs RcChannels 11-bit channels into an RC_CHANNELS_PACKED frame with status byte.
 Frame packChannels(const uint32_t *const channels, const bool armed);
 // Unpacks a valid RC_CHANNELS_PACKED frame and returns the armed state.
@@ -199,10 +201,10 @@ bool unpackChannels(const Frame &frame, uint32_t *const channels);
 void aliasOrigin(Frame &frame, const uint8_t slot);
 // Maps the alias of the given slot to the receiver address; false if addressed to another device's receiver.
 bool unaliasDestination(Frame &frame, const uint8_t slot);
-bool decodePacket(const Mac &source, const Span<const uint8_t> bytes, const Uid &uid, const Mac &ownMac, PacketView &packet, Profile profile = Profile::Rx);
-void writeHeader(Packet &packet, const Kind kind, const Uid &uid, const uint32_t session, const uint16_t sequence, const bool channelsValid, Profile profile = Profile::Rx);
-void writeMasterHeader(Packet &packet, const Uid &uid, const uint32_t session, const uint16_t sequence, const uint16_t channelMask, const uint8_t slot, Profile profile = Profile::Rx);
-void writeSlaveHeader(Packet &packet, const Uid &uid, const uint32_t session, const uint16_t sequence, const bool channelsValid, const Mac &masterMac, const uint8_t slot, Profile profile = Profile::Rx);
+bool decodePacket(const Mac &source, const Span<const uint8_t> bytes, const Uid &uid, const Mac &ownMac, PacketView &packet);
+void writeHeader(Packet &packet, const Kind kind, const Uid &uid, const uint32_t session, const uint16_t sequence, const bool channelsValid);
+void writeMasterHeader(Packet &packet, const Uid &uid, const uint32_t session, const uint16_t sequence, const uint16_t channelMask, const uint8_t slot, bool controlAllowed = false, bool controlOnly = false);
+void writeSlaveHeader(Packet &packet, const Uid &uid, const uint32_t session, const uint16_t sequence, const bool channelsValid, const Mac &masterMac, const uint8_t slot, Role role = Role::Receiver);
 
 // Calls handler(Frame &) for each frame of a payload already checked by validateFrames().
 template <typename Handler>
@@ -222,7 +224,7 @@ void forEachFrame(const Span<const uint8_t> frames, Handler handler)
 }
 
 template <typename Handler>
-void forEachTxFrame(const Span<const uint8_t> frames, Handler handler)
+void forEachIdentifiedFrame(const Span<const uint8_t> frames, Handler handler)
 {
     const uint8_t *data = frames.data();
     size_t size = frames.size();
@@ -234,7 +236,7 @@ void forEachTxFrame(const Span<const uint8_t> frames, Handler handler)
         Frame frame{Span<const uint8_t>{data, size_t(data[1]) + 2}};
         if (!id || frame.size == 0 || frame.size > size)
             return;
-        frame.txId = id;
+        frame.frameId = id;
         data += frame.size;
         size -= frame.size;
         handler(frame);

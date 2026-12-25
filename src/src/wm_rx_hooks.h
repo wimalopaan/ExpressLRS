@@ -17,6 +17,9 @@ public:
     bool handleWmMessage(const crsf_header_t *message);
     const MultiSwitch &multiSwitch() const { return msw; }
     void registerCallback(void (*callback)(const MultiSwitch *));
+#if defined(WMESPNOW) && !defined(WMESPNOW_SLAVE)
+    void decodeBridgeChannels(const uint8_t *payload, uint8_t size, uint32_t *channels);
+#endif
 
 private:
     MultiSwitch msw;

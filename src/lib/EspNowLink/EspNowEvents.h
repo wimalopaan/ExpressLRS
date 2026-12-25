@@ -11,7 +11,8 @@ public:
     {
         Frame,
         Received,
-        Sent
+        Sent,
+        ControlFrame
     };
 
     struct Event
@@ -27,6 +28,11 @@ public:
     void pushFrame(const uint8_t *const data, const size_t size)
     {
         push(Type::Frame, nullptr, 0, data, size);
+    }
+
+    void pushControlFrame(const uint32_t generation, const uint8_t *const data, const size_t size)
+    {
+        push(Type::ControlFrame, reinterpret_cast<const uint8_t *>(&generation), TimeSize, data, size);
     }
 
     void pushReceived(const uint8_t *const source, const uint32_t time, const uint8_t *const data, const size_t size)
@@ -65,7 +71,7 @@ public:
             data += SourceSize;
             remaining -= SourceSize;
         }
-        if (event.type != Type::Frame)
+        if (event.type == Type::Received || event.type == Type::Sent || event.type == Type::ControlFrame)
         {
             std::memcpy(&event.time, data, TimeSize);
             data += TimeSize;

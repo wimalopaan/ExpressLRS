@@ -149,17 +149,17 @@ static void servoWrite(uint8_t ch, uint16_t us)
     }
 }
 
-static uint32_t inputChannelsInCurrentMode()
+static uint32_t inputChannelsInCurrentMode(const uint32_t *channelData, bool bridge)
 {
     uint32_t channels = 0;
     for (uint8_t ch = 0; ch < CRSF_NUM_CHANNELS; ++ch)
     {
-        if (WmRxChannels::channelInCurrentMode(ch, ChannelData))
+        if (WmRxChannels::channelInCurrentMode(ch, channelData, bridge))
         {
             channels |= 1U << ch;
         }
     }
-    return WmRxChannels::appendExtendedChannels(channels, ChannelData);
+    return WmRxChannels::appendExtendedChannels(channels, channelData, bridge);
 }
 
 /**
@@ -169,9 +169,9 @@ static uint32_t inputChannelsInCurrentMode()
  * while connected. They never get a value again, so they would otherwise hold their last pulse for
  * good, failsafe included. Outputs that never started stay at their idle level.
  */
-static void updateActiveInputChannels()
+static void updateActiveInputChannels(const uint32_t *channelData, bool bridge)
 {
-    activeInputChannels = inputChannelsInCurrentMode();
+    activeInputChannels = inputChannelsInCurrentMode(channelData, bridge);
     activeInputChannelsKnown = true;
 
     for (int ch = 0 ; ch < GPIO_PIN_PWM_OUTPUTS_COUNT ; ++ch)
@@ -190,7 +190,7 @@ static void updateActiveInputChannels()
  */
 static uint32_t activeChannels()
 {
-    return activeInputChannelsKnown ? activeInputChannels : inputChannelsInCurrentMode();
+    return activeInputChannelsKnown ? activeInputChannels : inputChannelsInCurrentMode(ChannelData, false);
 }
 
 static void servosFailsafe()
@@ -239,12 +239,12 @@ static void servosEnterFailsafe()
     }
 }
 
-static void servoCalcAllChannels(servoWrite_fn write)
+static void servoCalcAllChannels(servoWrite_fn write, const uint32_t *channelData, bool bridge)
 {
     for (int ch = 0 ; ch < GPIO_PIN_PWM_OUTPUTS_COUNT ; ++ch)
     {
         const rx_config_pwm_t *chConfig = config.GetPwmChannel(ch);
-        const unsigned crsfVal = ChannelData[chConfig->val.inputChannel];
+        const unsigned crsfVal = channelData[chConfig->val.inputChannel];
         // crsfVal might be unset if this is a switch channel, and it has not been
         // received yet. Delay initializing the servo until the channel is valid
         if (crsfVal == CRSF_CHANNEL_VALUE_UNSET)
@@ -255,7 +255,7 @@ static void servoCalcAllChannels(servoWrite_fn write)
         uint16_t us;
         if (chConfig->val.stretched)
         {
-            if (OtaIsFullRes)
+            if (bridge || OtaIsFullRes)
                 us = fmap(crsfVal, CRSF_CHANNEL_VALUE_EXT_MIN, CRSF_CHANNEL_VALUE_EXT_MAX, US_CHANNEL_VALUE_MIN, US_CHANNEL_VALUE_MAX);
             else
                 us = fmap(crsfVal, CRSF_CHANNEL_VALUE_STD_MIN, CRSF_CHANNEL_VALUE_STD_MAX, US_CHANNEL_VALUE_MIN, US_CHANNEL_VALUE_MAX);
@@ -287,7 +287,9 @@ static void servoUsToFailsafeConfig(uint8_t ch, uint16_t us)
 
 void servoCurrentToFailsafeConfig()
 {
-    servoCalcAllChannels(&servoUsToFailsafeConfig);
+    uint32_t bridgeChannels[WmRxChannels::serialChannelCount];
+    const bool bridge = WmRxOutput::copyBridgeChannels(bridgeChannels);
+    servoCalcAllChannels(&servoUsToFailsafeConfig, bridge ? bridgeChannels : ChannelData, bridge);
 }
 
 void servoIdleMultiswitchPins(int selectionLed)
@@ -303,7 +305,7 @@ void servoReleaseChangedMultiswitchPins()
 static void servosUpdate(unsigned long now)
 {
     PWM.feedWatchdog();
-    if (connectionState != connected || !connectionHasModelMatch || !teamraceHasModelMatch)
+    if (!WmRxOutput::connected() || !WmRxOutput::modelMatched() || !teamraceHasModelMatch)
     {
         servosEnterFailsafe();
         return;
@@ -312,16 +314,26 @@ static void servosUpdate(unsigned long now)
     if (newChannelsAvailable)
     {
         newChannelsAvailable = false;
+        uint32_t bridgeChannels[WmRxChannels::serialChannelCount];
+        const bool bridge = WmRxOutput::copyBridgeChannels(bridgeChannels);
+#if defined(WMEXTENSION) && defined(WMESPNOW) && !defined(WMESPNOW_SLAVE)
+        if (!bridge && (connectionState != connected || WmRxChannels::serialFrameStale(ChannelData)))
+        {
+            servosEnterFailsafe();
+            return;
+        }
+#endif
+        const uint32_t *channelData = bridge ? bridgeChannels : ChannelData;
         lastUpdate = now;
         // Channel data is only passed on once the packet mode is settled, so it is reliable here
-        updateActiveInputChannels();
-        servoCalcAllChannels(&servoWrite);
+        updateActiveInputChannels(channelData, bridge);
+        servoCalcAllChannels(&servoWrite, channelData, bridge);
     }     /* if newChannelsAvailable */
 
     // LQ goes to 0 (100 packets missed in a row)
     // OR last update older than FAILSAFE_ABS_TIMEOUT_MS
     // go to failsafe
-    else if (lastUpdate && ((getLq() == 0) || (now - lastUpdate > FAILSAFE_ABS_TIMEOUT_MS)))
+    else if (lastUpdate && (!WmRxOutput::linkQualityValid() || (now - lastUpdate > FAILSAFE_ABS_TIMEOUT_MS)))
     {
         servosFailsafe();
         lastUpdate = 0;
@@ -425,13 +437,13 @@ static int event()
         return DURATION_NEVER;
     }
     if (WmServoOutputs::uartMode()) return DISCONNECTED_UPDATE_MS;
-    if (connectionState != connected)
+    if (!WmRxOutput::connected())
     {
         servosEnterFailsafe();
         // When disconnected, return a timeout to feed the ISR watchdog for the PWM signals
         return connectionState == disconnected ? DISCONNECTED_UPDATE_MS : DURATION_IMMEDIATELY;
     }
-    if (!initialized && connectionState == connected)
+    if (!initialized)
     {
         initialized = true;
         for (int ch = 0; ch < GPIO_PIN_PWM_OUTPUTS_COUNT; ++ch)
@@ -483,7 +495,7 @@ static int timeout()
     servosUpdate(now);
     WmServoOutputs::update(now, outputContext, FAILSAFE_ABS_TIMEOUT_MS);
     // When disconnected, return a timeout to feed the ISR watchdog for the PWM signals
-    return connectionState == disconnected ? DISCONNECTED_UPDATE_MS : DURATION_IMMEDIATELY;
+    return !WmRxOutput::connected() && connectionState == disconnected ? DISCONNECTED_UPDATE_MS : DURATION_IMMEDIATELY;
 }
 
 static int start()

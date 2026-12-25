@@ -5,6 +5,7 @@
 #include "config.h"
 #include "crsf_protocol.h"
 #include "device.h"
+#include "../wm_rx_output.h"
 
 #define SUMD_HEADER_SIZE		3														// 3 Bytes header
 #define SUMD_DATA_SIZE_16CH		(16*2)													// 2 Bytes per channel
@@ -19,14 +20,14 @@ uint32_t SerialSUMD::sendRCFrame(bool frameAvailable, bool frameMissed, uint32_t
     // controller sees no receiver rather than valid-flagged made-up values
     if (!linkSeen)
     {
-        if (connectionState != connected)
+        if (!WmRxOutput::connected())
         {
             return SUMD_CALLBACK_INTERVAL_MS;
         }
         linkSeen = true;
     }
 
-    const bool effectivelyFailsafed = failsafe || !connectionHasModelMatch || !teamraceHasModelMatch;
+    const bool effectivelyFailsafed = failsafe || !WmRxOutput::modelMatched() || !teamraceHasModelMatch;
     if (effectivelyFailsafed)
     {
         // No new frames arrive while failsafed, so keep sending on the SUMD

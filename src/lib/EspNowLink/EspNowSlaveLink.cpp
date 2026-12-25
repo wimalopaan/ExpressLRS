@@ -12,32 +12,62 @@ void EspNowSlaveLink::reset(const Uid &newUid, const Mac &newMac, const uint32_t
     channelsValid = masterSeen = responseSent = awaitingSend = false;
     slot = NoSlot;
     sequence = 0;
-    receivedTxIds.clear();
+    receivedIds.clear();
     lastMaster = lastCycle = now;
     errorCount = 0;
-    nextTxId = 0;
+    nextFrameId = 0;
     seedDiscoveryRandom(newSession);
 }
 
 void EspNowSlaveLink::clearFrames()
 {
-    outgoing.clear();
+    discardOutgoing();
     incoming.clear();
-    pendingFrames = 0;
+}
+
+bool EspNowSlaveLink::discardControlChannels(const uint8_t frameType)
+{
+    uint8_t index;
+    if (frameType == CRSF_FRAMETYPE_RC_CHANNELS_PACKED)
+        index = 0;
+#if defined(WMEXTENSION) && defined(WMCRSF_CHAN_EXT)
+    else if (frameType == CRSF_FRAMETYPE_RC_CHANNELS_EXTENDED)
+        index = 1;
+#endif
+    else
+    {
+        ++errorCount;
+        return false;
+    }
+    rcFrames[index] = {};
+    rcPending[index] = false;
+    if (pendingRc == index)
+        pendingRc = NoSlot;
+    return true;
 }
 
 bool EspNowSlaveLink::enqueue(const uint8_t *const data, const size_t size)
 {
-    if (!validFrame(data, size))
+    if (!validFrame(data, size) ||
+        (role == Role::Receiver && isControlRcFrame(data[2])))
     {
         ++errorCount;
         return false;
     }
     Frame frame{Span<const uint8_t>{data, size}};
-    if (profile == Profile::Tx && ++nextTxId == 0)
-        ++nextTxId;
-    if (profile == Profile::Tx)
-        frame.txId = nextTxId;
+    const bool identified = role == Role::Control;
+    if (identified && ++nextFrameId == 0)
+        ++nextFrameId;
+    if (identified)
+        frame.frameId = nextFrameId;
+    if (role == Role::Control && isControlRcFrame(data[2]))
+    {
+        const uint8_t index = data[2] == CRSF_FRAMETYPE_RC_CHANNELS_PACKED ? 0 : 1;
+        rcFrames[index] = frame;
+        rcPending[index] = true;
+        ++rcVersion[index];
+        return true;
+    }
     if (!outgoing.push(frame))
     {
         ++errorCount;
@@ -48,20 +78,34 @@ bool EspNowSlaveLink::enqueue(const uint8_t *const data, const size_t size)
 
 void EspNowSlaveLink::beginPacket(Packet &packet)
 {
-    writeSlaveHeader(packet, uid, session, sequence, channelsValid, master, slot, profile);
+    writeSlaveHeader(packet, uid, session, sequence, channelsValid, master, slot, role);
     pendingFrames = 0;
+    pendingRc = NoSlot;
     awaitingSend = true;
 }
 
 void EspNowSlaveLink::appendQueued(Packet &packet)
 {
-    for (uint8_t i = 0; i < outgoing.size && pendingFrames < QueueSize; ++i)
+    const bool identified = role == Role::Control;
+    if (role == Role::Control && (rcPending[0] || rcPending[1]))
+    {
+        const uint8_t index = rcPending[nextRc] ? nextRc : 1 - nextRc;
+        if (!packet.appendIdentified(rcFrames[index]))
+        {
+            ++errorCount;
+            return;
+        }
+        pendingRc = index;
+        pendingRcVersion = rcVersion[index];
+    }
+    for (uint8_t i = 0; i < outgoing.size && pendingFrames + (pendingRc != NoSlot ? 1 : 0) < QueueSize; ++i)
     {
         const Frame &frame = outgoing.at(i);
-        const size_t prefixSize = profile == Profile::Tx ? 4 : 0;
-        const size_t payloadLimit = MaxReplyPayloadSize + (profile == Profile::Tx ? 4 : 0);
+        const size_t prefixSize = identified ? 4 : 0;
+        const size_t payloadLimit = role == Role::Control ?
+            MaxPacketSize - ReplyHeaderSize : MaxReplyPayloadSize;
         if (packet.size + prefixSize + frame.size > ReplyHeaderSize + payloadLimit ||
-            !(profile == Profile::Tx ? packet.appendTx(frame) : packet.append(frame)))
+            !(identified ? packet.appendIdentified(frame) : packet.append(frame)))
             break;
         ++pendingFrames;
     }
@@ -97,6 +141,12 @@ void EspNowSlaveLink::sent(const uint32_t, const bool success)
     awaitingSend = false;
     if (success)
     {
+        if (pendingRc != NoSlot)
+        {
+            if (pendingRcVersion == rcVersion[pendingRc])
+                rcPending[pendingRc] = false;
+            nextRc = 1 - pendingRc;
+        }
         Frame discarded;
         while (pendingFrames > 0)
         {
@@ -109,6 +159,7 @@ void EspNowSlaveLink::sent(const uint32_t, const bool success)
         ++errorCount;
     }
     pendingFrames = 0;
+    pendingRc = NoSlot;
 }
 
 void EspNowSlaveLink::acceptFrames(const PacketView &packet)
@@ -117,23 +168,29 @@ void EspNowSlaveLink::acceptFrames(const PacketView &packet)
     const auto accept = [this, &packet, &first](Frame &frame) {
         const bool leadingFrame = first;
         first = false;
-        if (profile == Profile::Tx && !isTxRcFrame(frame.data[2]) && receivedTxIds.contains(frame.txId))
+        const bool identified = role == Role::Control;
+        if (identified && !isControlRcFrame(frame.data[2]) && receivedIds.contains(frame.frameId))
             return;
-        if (profile == Profile::Rx && frame.data[2] == CRSF_FRAMETYPE_RC_CHANNELS_PACKED)
+        if (frame.data[2] == CRSF_FRAMETYPE_RC_CHANNELS_PACKED)
         {
             if (!leadingFrame || !channelsValid)
                 return;
             frame.channelMask = packet.channelMask;
         }
-        if (profile == Profile::Rx && !unaliasDestination(frame, slot))
+#if defined(WMEXTENSION) && defined(WMCRSF_CHAN_EXT)
+        if (frame.data[2] == CRSF_FRAMETYPE_RC_CHANNELS_EXTENDED &&
+            (role != Role::Receiver || leadingFrame || !channelsValid))
+            return;
+#endif
+        if (role == Role::Receiver && !unaliasDestination(frame, slot))
             return;
         if (!incoming.push(frame))
             ++errorCount;
-        else if (profile == Profile::Tx && !isTxRcFrame(frame.data[2]))
-            receivedTxIds.remember(frame.txId);
+        else if (identified && !isControlRcFrame(frame.data[2]))
+            receivedIds.remember(frame.frameId);
     };
-    if (profile == Profile::Tx)
-        forEachTxFrame(packet.frames, accept);
+    if (role == Role::Control)
+        forEachIdentifiedFrame(packet.frames, accept);
     else
         forEachFrame(packet.frames, accept);
 }
@@ -149,8 +206,8 @@ bool EspNowSlaveLink::acceptMaster(const Mac &source, const PacketView &packet, 
         return false;
     const bool sameMaster = masterSeen && sameIdentity;
     const uint8_t newSlot = sameMaster && packet.kind == Kind::Discovery ? slot : packet.slot;
-    if (profile == Profile::Tx && !sameIdentity)
-        receivedTxIds.clear();
+    if (role == Role::Control && !sameIdentity)
+        receivedIds.clear();
     if (!sameMaster || slot != newSlot)
         clearFrames();
     master = source;
@@ -165,12 +222,18 @@ bool EspNowSlaveLink::acceptMaster(const Mac &source, const PacketView &packet, 
 bool EspNowSlaveLink::receive(const Mac &source, const uint8_t *const data, const size_t size, const uint32_t receivedAt)
 {
     PacketView packet;
-    if (!decodePacket(source, Span<const uint8_t>{data, size}, uid, mac, packet, profile))
+    if (!decodePacket(source, Span<const uint8_t>{data, size}, uid, mac, packet))
     {
         ++errorCount;
         return false;
     }
     if (packet.kind != Kind::Cycle && packet.kind != Kind::Discovery)
+        return false;
+    if (packet.kind == Kind::Discovery &&
+        (role == Role::Control ? !packet.controlAllowed : packet.controlOnly))
+        return false;
+    if (packet.kind == Kind::Cycle &&
+        ((packet.slot == ControlSlot) != (role == Role::Control)))
         return false;
     if (!acceptMaster(source, packet, receivedAt))
         return false;
@@ -227,6 +290,6 @@ bool EspNowSlaveLink::hasMaster(const uint32_t now) const
 
 bool EspNowSlaveLink::connected(const uint32_t now) const
 {
-    return hasMaster(now) && slot != NoSlot && (profile == Profile::Tx || channelsValid) &&
+    return hasMaster(now) && slot != NoSlot && (role == Role::Control || channelsValid) &&
            uint32_t(now - lastCycle) < RcTimeoutUs;
 }

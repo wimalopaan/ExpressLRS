@@ -5,7 +5,7 @@
 class EspNowSlaveLink
 {
 public:
-    explicit EspNowSlaveLink(EspNowProtocol::Profile profile = EspNowProtocol::Profile::Rx) : profile(profile) {}
+    explicit EspNowSlaveLink(EspNowProtocol::Role role = EspNowProtocol::Role::Receiver) : role(role) {}
     void reset(const EspNowProtocol::Uid &uid, const EspNowProtocol::Mac &mac, const uint32_t session, const uint32_t now);
     bool enqueue(const uint8_t *const data, const size_t size);
     bool tick(const uint32_t now, EspNowProtocol::Packet &packet);
@@ -19,7 +19,15 @@ public:
     {
         outgoing.clear();
         pendingFrames = 0;
+        discardControlChannels();
     }
+    void discardControlChannels()
+    {
+        rcFrames = {};
+        rcPending = {};
+        pendingRc = EspNowProtocol::NoSlot;
+    }
+    bool discardControlChannels(uint8_t frameType);
     void expire(const uint32_t now);
 
     bool hasMaster(const uint32_t now) const;
@@ -46,14 +54,20 @@ public:
     }
 
 private:
-    EspNowProtocol::Profile profile;
+    EspNowProtocol::Role role;
     EspNowProtocol::Uid uid{};
     EspNowProtocol::Mac mac{};
     EspNowProtocol::Mac master{};
     EspNowProtocol::Queue<EspNowProtocol::Frame> outgoing;
     EspNowProtocol::Queue<EspNowProtocol::Frame> incoming;
-    EspNowProtocol::TxReceivedIds receivedTxIds;
-    uint32_t nextTxId = 0;
+    EspNowProtocol::ReceivedIds receivedIds;
+    std::array<EspNowProtocol::Frame, 2> rcFrames{};
+    std::array<uint32_t, 2> rcVersion{};
+    uint32_t pendingRcVersion = 0;
+    std::array<bool, 2> rcPending{};
+    uint8_t pendingRc = EspNowProtocol::NoSlot;
+    uint8_t nextRc = 0;
+    uint32_t nextFrameId = 0;
     bool channelsValid = false;
     bool masterSeen = false;
     bool responseSent = false;

@@ -129,6 +129,9 @@ ohne ein Zeichen zu teilen.
 
 == ESP-NOW: zusätzlicher Funkweg ab dem Empfänger
 
+Details zum aktuellen Paketformat und zu den Rollen stehen in der
+link:ESP-NOW-Protokoll.adoc[ESP-NOW-Protokollbeschreibung].
+
 image::images/esp-now-topologie.svg[Handsender per ELRS-Funk zum Master und von dort per ESP-NOW zu bis zu vier Slaves]
 
 [cols="2,2,4",options="header"]
