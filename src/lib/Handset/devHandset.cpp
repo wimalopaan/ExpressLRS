@@ -15,8 +15,25 @@
 
 Handset *handset;
 
+#if defined(WMEXTENSION) && defined(WMESPNOW)
+class NoSerialHandset final : public Handset
+{
+public:
+    void Begin() override {}
+    void End() override {}
+    void handleInput() override {}
+};
+#endif
+
 static bool initialize()
 {
+#if defined(WMEXTENSION) && defined(WMESPNOW)
+    if (GPIO_PIN_RCSIGNAL_RX == UNDEF_PIN && GPIO_PIN_RCSIGNAL_TX == UNDEF_PIN)
+    {
+        handset = new NoSerialHandset();
+        return true;
+    }
+#endif
 #if defined(PLATFORM_ESP32)
     if (GPIO_PIN_RCSIGNAL_RX == GPIO_PIN_RCSIGNAL_TX)
     {

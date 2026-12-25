@@ -7,6 +7,9 @@
 #include "helpers.h"
 #include "logging.h"
 #include "WmTxRelay.h"
+#if defined(WMEXTENSION) && defined(WMESPNOW)
+#include "WmTxEspNow.h"
+#endif
 
 #if defined(PLATFORM_ESP32)
 #include <hal/uart_ll.h>
@@ -113,6 +116,10 @@ void CRSFHandset::flush_port_input()
 
 void CRSFHandset::forwardMessage(const crsf_header_t *message)
 {
+#if defined(WMEXTENSION) && defined(WMESPNOW)
+    if (!WmTxEspNow::serialSelected())
+        return;
+#endif
     if (controllerConnected)
     {
         uint8_t size = CRSF_FRAME_SIZE(message->frame_size);
@@ -138,6 +145,13 @@ void CRSFHandset::forwardMessage(const crsf_header_t *message)
         SerialOutFIFO.unlock();
     }
 }
+
+#if defined(WMEXTENSION) && defined(WMESPNOW)
+bool CRSFHandset::forwardsTo(const crsf_addr_e device_id)
+{
+    return WmTxEspNow::serialSelected() && CRSFConnector::forwardsTo(device_id);
+}
+#endif
 
 void ICACHE_RAM_ATTR CRSFHandset::setPacketInterval(int32_t PacketInterval)
 {
@@ -211,6 +225,9 @@ bool CRSFHandset::ProcessPacket()
 {
     dataLastRecv = micros();
 
+#if defined(WMEXTENSION) && defined(WMESPNOW)
+    WmTxEspNow::serialReceived(inBuffer[2]);
+#endif
     if (!controllerConnected)
     {
         controllerConnected = true;

@@ -18,7 +18,8 @@ bool CRSFParser::processByte(CRSFConnector *origin, const uint8_t inputByte, con
             // Telemetry from Betaflight/iNav starts with CRSF_SYNC_BYTE (CRSF_ADDRESS_FLIGHT_CONTROLLER)
             // from a TX module it will be addressed to CRSF_ADDRESS_RADIO_TRANSMITTER (RX used as a relay)
             // and things addressed to CRSF_ADDRESS_CRSF_RECEIVER I guess we should take too since that's us, but we'll just forward them
-            if (inputByte == CRSF_SYNC_BYTE || inputByte == CRSF_ADDRESS_RADIO_TRANSMITTER || inputByte == CRSF_ADDRESS_CRSF_RECEIVER)
+            if (inputByte == CRSF_SYNC_BYTE || inputByte == CRSF_ADDRESS_RADIO_TRANSMITTER || inputByte == CRSF_ADDRESS_CRSF_RECEIVER ||
+                (acceptTransmitterAddress && inputByte == CRSF_ADDRESS_CRSF_TRANSMITTER))
             {
                 inBufferIndex = 0;
                 telemetry_state = RECEIVING_LENGTH;
@@ -53,7 +54,8 @@ bool CRSFParser::processByte(CRSFConnector *origin, const uint8_t inputByte, con
                 if (inputByte == crc)
                 {
                     const crsf_header_t *header = (crsf_header_t *) CRSFinBuffer;
-                    crsfRouter.processMessage(origin, header);
+                    if (routeMessages)
+                        crsfRouter.processMessage(origin, header);
                     // We have found a packet
                     if (foundMessage) foundMessage(header);
                     return true;

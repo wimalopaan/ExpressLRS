@@ -38,6 +38,9 @@ public:
      * @param device_id The CRSF address of the device to check.
      * @return True if the connector forwards messages to the specified device, false otherwise.
      */
+#if defined(TARGET_TX) && defined(WMEXTENSION) && defined(WMESPNOW)
+    virtual
+#endif
     bool forwardsTo(crsf_addr_e device_id);
 
     /**

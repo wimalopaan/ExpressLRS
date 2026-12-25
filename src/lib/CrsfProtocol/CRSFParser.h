@@ -7,6 +7,9 @@
 
 class CRSFParser {
 public:
+    explicit CRSFParser(bool routeMessages = true, bool acceptTransmitterAddress = false)
+        : routeMessages(routeMessages), acceptTransmitterAddress(acceptTransmitterAddress) {}
+
     void processBytes(CRSFConnector *origin, const uint8_t *inputBytes, uint16_t size, const std::function<void(const crsf_header_t *)> &foundMessage = nullptr);
     bool processByte(CRSFConnector *origin, uint8_t inputByte, const std::function<void(const crsf_header_t *)>& foundMessage = nullptr);
 
@@ -18,6 +21,8 @@ public:
     }
 
 private:
+    bool routeMessages;
+    bool acceptTransmitterAddress;
     // For processing incoming bytes
     typedef enum {
         TELEMETRY_IDLE = 0,

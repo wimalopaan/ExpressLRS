@@ -1,4 +1,4 @@
-#if defined(WMEXTENSION) && defined(WMESPNOW) && defined(TARGET_RX)
+#if defined(WMEXTENSION) && defined(WMESPNOW) && (defined(TARGET_RX) || defined(TARGET_TX))
 
 #include "EspNowRadio.h"
 
@@ -79,7 +79,7 @@ bool EspNowRadio::setChannel(const uint8_t channel)
 }
 
 bool EspNowRadio::start(EspNowProtocol::Mac &mac, const ReceiveCallback receive, const SentCallback sent,
-                        uint8_t channel, const uint8_t txPowerDbm)
+                        uint8_t channel, const uint8_t txPowerDbm, bool allowChannelFallback)
 {
     if (receive == nullptr || sent == nullptr)
     {
@@ -113,10 +113,11 @@ bool EspNowRadio::start(EspNowProtocol::Mac &mac, const ReceiveCallback receive,
     wifiFirstChannel = country.schan;
     const unsigned last = country.schan + country.nchan - 1;
     wifiLastChannel = last > 13 ? 13 : last;
-#if defined(WMESPNOW_SLAVE)
-    if (channel < wifiFirstChannel || channel > wifiLastChannel)
-        channel = wifiFirstChannel;
+#if defined(TARGET_RX) && defined(WMESPNOW_SLAVE)
+    allowChannelFallback = true;
 #endif
+    if (allowChannelFallback && (channel < wifiFirstChannel || channel > wifiLastChannel))
+        channel = wifiFirstChannel;
     if (!setChannel(channel))
         return false;
 

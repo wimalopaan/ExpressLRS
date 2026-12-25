@@ -13,7 +13,7 @@ LinkActiveAction linkActiveAction();
 inline LinkActiveAction linkActiveAction() { return LinkActiveAction::Continue; }
 #endif
 
-#if defined(WMEXTENSION) && defined(WMESPNOW) && defined(TARGET_RX)
+#if defined(WMEXTENSION) && defined(WMESPNOW) && (defined(TARGET_RX) || defined(TARGET_TX))
 bool waitForEspNow();
 bool retryWifiEvent();
 #else

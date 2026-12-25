@@ -29,6 +29,9 @@ public:
     void End() override;
 
     void forwardMessage(const crsf_header_t *message) override;
+#if defined(WMEXTENSION) && defined(WMESPNOW)
+    bool forwardsTo(crsf_addr_e device_id) override;
+#endif
 
     void handleInput() override;
     void handleOutput(uint32_t receivedBytes);
