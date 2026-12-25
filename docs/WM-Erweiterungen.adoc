@@ -210,6 +210,11 @@ mit `-DWMESPNOW_CHANNEL=<1–13>` und `-DWMESPNOW_TX_DBM=<2–20>`
 den örtlichen Vorschriften passen. Der ESP32-Treiber kann die angeforderte
 Leistungsgrenze abrunden (z. B. von 10 auf 8,5 dBm).
 
+Die PC-Bridge hat ein eigenes CRSF-Gerät. Dort stellt *TX Power Limit*
+die Sendeleistungsgrenze der Bridge auf 2–20 dBm; der gespeicherte Wert
+gilt nach ihrem Neustart, unabhängig vom Master. Build-Vorgabe ist
+`WMTX_ESPNOW_TX_DBM` (standardmäßig 10 dBm). Nur auf der Werkbank ändern.
+
 *ESP-NOW → Enable WiFi* startet nach Bestätigung den WLAN-Update-Modus
 des ausgewählten Empfängers. Das trennt seine Steuerverbindung; beim
 Master verlieren auch alle Slaves die Verbindung. Bei scharfgeschaltetem

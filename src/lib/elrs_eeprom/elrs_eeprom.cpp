@@ -35,13 +35,15 @@ ELRS_EEPROM::WriteByte(const uint32_t address, const uint8_t value)
     EEPROM.write(address, value);
 }
 
-void
+bool
 ELRS_EEPROM::Commit()
 {
     if (!EEPROM.commit())
     {
       ERRLN("EEPROM commit failed");
+      return false;
     }
+    return true;
 }
 
 #endif /* !TARGET_NATIVE */

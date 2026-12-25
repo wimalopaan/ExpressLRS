@@ -14,8 +14,21 @@
 
 static std::function<void()> pendingBridgeAction;
 static unsigned bridgeWifiStarts;
+static uint8_t bridgeSavedPower;
+static unsigned bridgePowerWrites;
+static bool bridgePowerSaveSucceeds;
 void deferExecutionMicros(unsigned long, std::function<void()> action) { pendingBridgeAction = action; }
 static void startBridgeWifi() { ++bridgeWifiStarts; }
+static bool saveBridgePower(uint8_t power)
+{
+    ++bridgePowerWrites;
+    if (!bridgePowerSaveSucceeds)
+        return false;
+    bridgeSavedPower = power;
+    return true;
+}
+void test_bridge_power_persists_in_eeprom();
+void test_bridge_power_persists_in_nvs();
 #endif
 
 using namespace std;
@@ -165,7 +178,10 @@ void test_default_parser_still_routes_frames(void)
 void test_bridge_device_discovery_and_parameters(void)
 {
     WmTxBridgeEndpoint bridge;
-    bridge.begin(startBridgeWifi);
+    bridgeSavedPower = 12;
+    bridgePowerWrites = 0;
+    bridgePowerSaveSucceeds = true;
+    bridge.begin(startBridgeWifi, bridgeSavedPower, saveBridgePower);
     uint8_t ping[sizeof(crsf_ext_header_t) + CRSF_FRAME_CRC_SIZE]{};
     crsfRouter.SetExtendedHeaderAndCrc(reinterpret_cast<crsf_ext_header_t *>(ping),
         CRSF_FRAMETYPE_DEVICE_PING, CRSF_EXT_FRAME_SIZE(0), CRSF_ADDRESS_BROADCAST,
@@ -180,7 +196,7 @@ void test_bridge_device_discovery_and_parameters(void)
     TEST_ASSERT_EQUAL_STRING(device_name, reinterpret_cast<const char *>(info->payload));
     const auto *details = reinterpret_cast<const deviceInformationPacket_t *>(
         info->payload + strlen(device_name) + 1);
-    TEST_ASSERT_EQUAL_UINT8(3, details->fieldCnt);
+    TEST_ASSERT_EQUAL_UINT8(5, details->fieldCnt);
     TEST_ASSERT_EQUAL_UINT8(test_crc.calc(connector.data.data() + 2, connector.data.size() - 3),
                             connector.data.back());
 
@@ -234,6 +250,38 @@ void test_bridge_device_discovery_and_parameters(void)
     pendingBridgeAction();
     TEST_ASSERT_EQUAL_UINT(1, bridgeWifiStarts);
 
+    request->payload[0] = 4;
+    auto readPower = [&]() {
+        connector.data.clear();
+        TEST_ASSERT_TRUE(bridge.process(reinterpret_cast<const crsf_header_t *>(read), true));
+        TEST_ASSERT_EQUAL_STRING("TX Power Limit", reinterpret_cast<const char *>(connector.data.data() + 9));
+    };
+    readPower();
+    TEST_ASSERT_EQUAL_UINT8(12, connector.data[24]);
+    TEST_ASSERT_EQUAL_UINT8(2, connector.data[25]);
+    TEST_ASSERT_EQUAL_UINT8(20, connector.data[26]);
+    command->payload[0] = 4;
+    command->payload[1] = 1;
+    bridge.process(reinterpret_cast<const crsf_header_t *>(write), true);
+    command->payload[1] = 21;
+    bridge.process(reinterpret_cast<const crsf_header_t *>(write), true);
+    TEST_ASSERT_EQUAL_UINT(0, bridgePowerWrites);
+    command->payload[1] = 15;
+    bridge.process(reinterpret_cast<const crsf_header_t *>(write), true);
+    TEST_ASSERT_EQUAL_UINT(1, bridgePowerWrites);
+    TEST_ASSERT_EQUAL_UINT8(15, bridgeSavedPower);
+    readPower();
+    TEST_ASSERT_EQUAL_UINT8(15, connector.data[24]);
+    bridgePowerSaveSucceeds = false;
+    command->payload[1] = 20;
+    bridge.process(reinterpret_cast<const crsf_header_t *>(write), true);
+    readPower();
+    TEST_ASSERT_EQUAL_UINT8(15, connector.data[24]);
+    request->payload[0] = 5;
+    connector.data.clear();
+    TEST_ASSERT_TRUE(bridge.process(reinterpret_cast<const crsf_header_t *>(read), true));
+    TEST_ASSERT_EQUAL_STRING("Save failed", reinterpret_cast<const char *>(connector.data.data() + 17));
+
     request->dest_addr = CRSF_ADDRESS_CRSF_TRANSMITTER;
     connector.data.clear();
     TEST_ASSERT_FALSE(bridge.process(reinterpret_cast<const crsf_header_t *>(read), true));
@@ -266,6 +314,8 @@ int main(int argc, char **argv)
     RUN_TEST(test_default_parser_still_routes_frames);
 #if defined(WMEXTENSION) && defined(WMESPNOW)
     RUN_TEST(test_bridge_device_discovery_and_parameters);
+    RUN_TEST(test_bridge_power_persists_in_eeprom);
+    RUN_TEST(test_bridge_power_persists_in_nvs);
 #endif
     UNITY_END();
 

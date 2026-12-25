@@ -34,7 +34,7 @@ void ELRS_EEPROM::WriteByte(uint32_t address, uint8_t value)
     ++writes;
     eepromBytes.at(address) = value;
 }
-void ELRS_EEPROM::Commit() { ++commits; }
+bool ELRS_EEPROM::Commit() { ++commits; return true; }
 
 namespace WmMultiSwitch
 {

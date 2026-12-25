@@ -201,6 +201,11 @@ build time with `-DWMESPNOW_CHANNEL=<1–13>` and
 driver's country settings and local regulations. The ESP32 driver may round
 down the requested limit (for example, 10 dBm to 8.5 dBm).
 
+The PC bridge has its own CRSF device. Its *TX Power Limit* sets the bridge's
+transmit power limit to 2–20 dBm; the saved value takes effect after restarting
+the bridge and does not change the master. The build default is
+`WMTX_ESPNOW_TX_DBM` (10 dBm by default). Reconfigure only on the bench.
+
 *ESP-NOW → Enable WiFi* starts Wi-Fi update mode on the selected receiver
 after confirmation. This disconnects its control link; on the master it
 also disconnects all slaves. The command is blocked while armed.

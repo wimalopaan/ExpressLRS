@@ -16,6 +16,7 @@
 #include "WmTxInputArbiter.h"
 #include "WmTxRadioMode.h"
 #include "common.h"
+#include "config.h"
 #include "devWIFI.h"
 #include "logging.h"
 #include "options.h"
@@ -26,12 +27,7 @@
 #ifndef WMTX_ESPNOW_CHANNEL
 #define WMTX_ESPNOW_CHANNEL 1
 #endif
-#ifndef WMTX_ESPNOW_TX_DBM
-#define WMTX_ESPNOW_TX_DBM 10
-#endif
-
 static_assert(WMTX_ESPNOW_CHANNEL >= 1 && WMTX_ESPNOW_CHANNEL <= 13, "Invalid TX ESP-NOW channel");
-static_assert(WMTX_ESPNOW_TX_DBM >= 2 && WMTX_ESPNOW_TX_DBM <= 20, "Invalid TX ESP-NOW power");
 
 extern Stream *TxUSB;
 extern bool webserverPreventAutoStart;
@@ -49,6 +45,7 @@ using WmTxBridge::Input;
 using WmTxBridge::RadioMode;
 
 RadioMode radioMode = RadioMode::Invalid;
+uint8_t bridgeTxPower = WmTxBridgeSettings::DefaultTxDbm;
 WmTxBridge::InputArbiter input;
 void (*connectedCallback)() = nullptr;
 void (*disconnectedCallback)() = nullptr;
@@ -215,7 +212,8 @@ void TxEspNow::start()
     }
     std::memcpy(uid.data(), firmwareOptions.uid, uid.size());
     radioStopped = false;
-    if (!radio.start(mac, onReceive, onSent, WMTX_ESPNOW_CHANNEL, WMTX_ESPNOW_TX_DBM,
+    const uint8_t txPower = WmTxEspNow::bridgeMode() ? bridgeTxPower : WmTxBridgeSettings::DefaultTxDbm;
+    if (!radio.start(mac, onReceive, onSent, WMTX_ESPNOW_CHANNEL, txPower,
                      WmTxEspNow::bridgeMode()))
     {
         radioStopped = true;
@@ -690,7 +688,6 @@ bool initializeDevice()
         return false;
     if (WmTxEspNow::bridgeMode())
     {
-        bridgeEndpoint.begin(setWifiUpdateMode);
         crsfRouter.addConnector(&bridgeSerial);
     }
     else
@@ -704,6 +701,12 @@ bool initializeDevice()
 
 int startDevice()
 {
+    if (WmTxEspNow::bridgeMode())
+    {
+        bridgeTxPower = config.GetBridgeEspNowPower();
+        bridgeEndpoint.begin(setWifiUpdateMode, bridgeTxPower,
+                             [](uint8_t power) { return config.SetBridgeEspNowPower(power); });
+    }
 #if defined(WMRXTX_ANALOG)
     if (!WmTxEspNow::bridgeMode() && WmTxEspNow::startup.source.load() == WmTxBridge::StartupSource::Waiting)
         WmTxEspNow::startup.begin(true, millis());

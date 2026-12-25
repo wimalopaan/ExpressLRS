@@ -73,7 +73,10 @@ einen Kanalwechsel unterbrochen.
 `WMESPNOW_CHANNEL` und `WMESPNOW_TX_DBM` bestimmen die RX-Standardwerte.
 Gespeicherte RX-Einstellungen können sie nach einem Neustart überschreiben.
 `WMTX_ESPNOW_CHANNEL` bestimmt den TX-Master-Kanal und den ersten
-Bridge-Suchkanal; `WMTX_ESPNOW_TX_DBM` bestimmt deren Sendeleistung.
+Bridge-Suchkanal; `WMTX_ESPNOW_TX_DBM` bestimmt die voreingestellte
+Sendeleistungsgrenze. Im eigenen CRSF-Menü der PC-Bridge lässt sich
+*TX Power Limit* von 2 bis 20 dBm ändern. Der gespeicherte Wert gilt nach
+einem Neustart nur für die Bridge, nicht für den TX- oder RX-Master.
 Standardwerte sind Kanal 1 und 10 dBm. Der zulässige Kanalbereich hängt von
 der Ländereinstellung ab. `WMTX_ESPNOW_UART_BAUD` setzt die Baudrate des
 seriellen Bridge-Anschlusses, standardmäßig 400000.
