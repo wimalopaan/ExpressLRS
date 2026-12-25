@@ -3,6 +3,9 @@
 
 #include "TXModuleEndpoint.h"
 #include "WmAnalog.h"
+#if defined(WMESPNOW)
+#include "WmTxEspNow.h"
+#endif
 
 static folderParameter luaAnalogFolder = {
     {"Analog Inputs / Gauge", CRSF_FOLDER}
@@ -44,6 +47,16 @@ void TXModuleEndpoint::registerWmAnalogParameters()
     registerParameter(&luaStartCalibration, [&](propertiesCommon* const item, const uint8_t arg) {
         commandParameter* const cmd = (commandParameter *)item;
         const commandStep_e step = (commandStep_e)arg;
+#if defined(WMESPNOW)
+        const auto source = WmTxEspNow::startup.source.load();
+        if ((step == lcsClick || step == lcsConfirmed) &&
+            source != WmTxBridge::StartupSource::Unrestricted &&
+            (source != WmTxBridge::StartupSource::Analog || !WmTxEspNow::analogReady.load()))
+        {
+            sendCommandResponse(cmd, lcsIdle, "Analog input inactive");
+            return;
+        }
+#endif
         switch(step) {
         case lcsClick:
             sendCommandResponse(cmd, lcsAskConfirm, "Start calibration?");

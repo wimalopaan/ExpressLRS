@@ -4,7 +4,7 @@ import {loadJSON, postWithFeedback, saveJSONWithReboot} from '../utils/feedback.
 import '../components/filedrag.js'
 import HARDWARE_SCHEMA from '../utils/hardware-schema.js'
 import {_arrayInput, _floatInput, _intInput, _uintInput} from "../utils/libs.js"
-import {hardwareUndefined} from "../utils/state.js";
+import {elrsState, hardwareUndefined} from "../utils/state.js";
 
 @customElement('hardware-layout')
 export class HardwareLayout extends LitElement {
@@ -108,7 +108,7 @@ export class HardwareLayout extends LitElement {
     }
 
     pageReady() {
-        if (!this.loadPromise && !hardwareUndefined()) {
+        if (!this.loadPromise && (!hardwareUndefined() || elrsState.settings?.hardware_available)) {
             this.loadPromise = this.updateComplete
                 .then(() => loadJSON('/hardware.json', 'Failed to load hardware configuration.'))
                 .then((data) => {

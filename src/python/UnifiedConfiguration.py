@@ -16,6 +16,12 @@ from external import jmespath
 from firmware import TXType
 
 
+def validateDeviceName(name):
+    if name is not None and (not name.strip() or len(name.encode("utf-8")) > 16):
+        raise ValueError("ELRS_DEVICE_NAME must be nonblank and at most 16 UTF-8 bytes")
+    return name
+
+
 def findFirmwareEnd(f):
     f.seek(0, 0)
     (magic, segments, _, _, _) = struct.unpack('<BBBBI', f.read(8))

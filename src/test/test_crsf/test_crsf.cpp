@@ -9,6 +9,15 @@
 #include "common.h"
 #include "options.h"
 
+#if defined(WMEXTENSION) && defined(WMESPNOW)
+#include "WmTxBridgeEndpoint.h"
+
+static std::function<void()> pendingBridgeAction;
+static unsigned bridgeWifiStarts;
+void deferExecutionMicros(unsigned long, std::function<void()> action) { pendingBridgeAction = action; }
+static void startBridgeWifi() { ++bridgeWifiStarts; }
+#endif
+
 using namespace std;
 
 #if defined(WMEXTENSION) && defined(WMCRSF_CHAN_EXT)
@@ -152,6 +161,93 @@ void test_default_parser_still_routes_frames(void)
     TEST_ASSERT_EQUAL_UINT8_ARRAY(frame, connector.data.data(), sizeof(frame));
 }
 
+#if defined(WMEXTENSION) && defined(WMESPNOW)
+void test_bridge_device_discovery_and_parameters(void)
+{
+    WmTxBridgeEndpoint bridge;
+    bridge.begin(startBridgeWifi);
+    uint8_t ping[sizeof(crsf_ext_header_t) + CRSF_FRAME_CRC_SIZE]{};
+    crsfRouter.SetExtendedHeaderAndCrc(reinterpret_cast<crsf_ext_header_t *>(ping),
+        CRSF_FRAMETYPE_DEVICE_PING, CRSF_EXT_FRAME_SIZE(0), CRSF_ADDRESS_BROADCAST,
+        CRSF_ADDRESS_FLIGHT_CONTROLLER);
+    connector.data.clear();
+    TEST_ASSERT_FALSE(bridge.process(reinterpret_cast<const crsf_header_t *>(ping), false));
+    TEST_ASSERT_FALSE(connector.data.empty());
+    const auto *info = reinterpret_cast<const crsf_ext_header_t *>(connector.data.data());
+    TEST_ASSERT_EQUAL_UINT8(CRSF_FRAMETYPE_DEVICE_INFO, info->type);
+    TEST_ASSERT_EQUAL_UINT8(CRSF_ADDRESS_ESPNOW_BRIDGE, info->orig_addr);
+    TEST_ASSERT_EQUAL_UINT8(CRSF_ADDRESS_FLIGHT_CONTROLLER, info->dest_addr);
+    TEST_ASSERT_EQUAL_STRING(device_name, reinterpret_cast<const char *>(info->payload));
+    const auto *details = reinterpret_cast<const deviceInformationPacket_t *>(
+        info->payload + strlen(device_name) + 1);
+    TEST_ASSERT_EQUAL_UINT8(3, details->fieldCnt);
+    TEST_ASSERT_EQUAL_UINT8(test_crc.calc(connector.data.data() + 2, connector.data.size() - 3),
+                            connector.data.back());
+
+    reinterpret_cast<crsf_ext_header_t *>(ping)->dest_addr = CRSF_ADDRESS_ESPNOW_BRIDGE;
+    connector.data.clear();
+    TEST_ASSERT_TRUE(bridge.process(reinterpret_cast<const crsf_header_t *>(ping), true));
+    TEST_ASSERT_EQUAL_UINT8(CRSF_FRAMETYPE_DEVICE_INFO, connector.data[2]);
+
+    uint8_t read[sizeof(crsf_ext_header_t) + 2 + CRSF_FRAME_CRC_SIZE]{};
+    auto *request = reinterpret_cast<crsf_ext_header_t *>(read);
+    request->payload[0] = 1;
+    request->payload[1] = 0;
+    crsfRouter.SetExtendedHeaderAndCrc(request, CRSF_FRAMETYPE_PARAMETER_READ, CRSF_EXT_FRAME_SIZE(2),
+        CRSF_ADDRESS_ESPNOW_BRIDGE, CRSF_ADDRESS_FLIGHT_CONTROLLER);
+    connector.data.clear();
+    TEST_ASSERT_TRUE(bridge.process(reinterpret_cast<const crsf_header_t *>(read), false));
+    TEST_ASSERT_EQUAL_STRING("Searching", reinterpret_cast<const char *>(connector.data.data() + 14));
+    connector.data.clear();
+    TEST_ASSERT_TRUE(bridge.process(reinterpret_cast<const crsf_header_t *>(read), true));
+    TEST_ASSERT_EQUAL_STRING("Connected", reinterpret_cast<const char *>(connector.data.data() + 14));
+
+    request->payload[0] = 2;
+    connector.data.clear();
+    TEST_ASSERT_TRUE(bridge.process(reinterpret_cast<const crsf_header_t *>(read), true));
+    TEST_ASSERT_EQUAL_STRING(version, reinterpret_cast<const char *>(connector.data.data() + 17));
+
+    uint8_t write[sizeof(crsf_ext_header_t) + 2 + CRSF_FRAME_CRC_SIZE]{};
+    auto *command = reinterpret_cast<crsf_ext_header_t *>(write);
+    command->payload[0] = 3;
+    crsfRouter.SetExtendedHeaderAndCrc(command, CRSF_FRAMETYPE_PARAMETER_WRITE, CRSF_EXT_FRAME_SIZE(2),
+        CRSF_ADDRESS_ESPNOW_BRIDGE, CRSF_ADDRESS_FLIGHT_CONTROLLER);
+    auto commandStep = [&](uint8_t step) {
+        command->payload[1] = step;
+        connector.data.clear();
+        TEST_ASSERT_TRUE(bridge.process(reinterpret_cast<const crsf_header_t *>(write), false));
+    };
+    pendingBridgeAction = nullptr;
+    bridgeWifiStarts = 0;
+    commandStep(lcsConfirmed);
+    TEST_ASSERT_FALSE(bool(pendingBridgeAction));
+    commandStep(lcsClick);
+    TEST_ASSERT_FALSE(connector.data.empty());
+    commandStep(lcsConfirmed);
+    TEST_ASSERT_TRUE(bool(pendingBridgeAction));
+    TEST_ASSERT_EQUAL_UINT(0, bridgeWifiStarts);
+    commandStep(lcsCancel);
+    pendingBridgeAction();
+    TEST_ASSERT_EQUAL_UINT(0, bridgeWifiStarts);
+    commandStep(lcsClick);
+    commandStep(lcsConfirmed);
+    pendingBridgeAction();
+    TEST_ASSERT_EQUAL_UINT(1, bridgeWifiStarts);
+
+    request->dest_addr = CRSF_ADDRESS_CRSF_TRANSMITTER;
+    connector.data.clear();
+    TEST_ASSERT_FALSE(bridge.process(reinterpret_cast<const crsf_header_t *>(read), true));
+    TEST_ASSERT_TRUE(connector.data.empty());
+    request->dest_addr = CRSF_ADDRESS_BROADCAST;
+    TEST_ASSERT_FALSE(bridge.process(reinterpret_cast<const crsf_header_t *>(read), true));
+    TEST_ASSERT_TRUE(connector.data.empty());
+    request->dest_addr = CRSF_ADDRESS_ESPNOW_BRIDGE;
+    request->frame_size = CRSF_EXT_FRAME_SIZE(0) - 1;
+    TEST_ASSERT_FALSE(bridge.process(reinterpret_cast<const crsf_header_t *>(read), true));
+    TEST_ASSERT_TRUE(connector.data.empty());
+}
+#endif
+
 // Unity setup/teardown
 void setUp() {}
 void tearDown() {}
@@ -168,6 +264,9 @@ int main(int argc, char **argv)
     RUN_TEST(test_device_info);
     RUN_TEST(test_bridge_parser_accepts_transmitter_address_without_routing);
     RUN_TEST(test_default_parser_still_routes_frames);
+#if defined(WMEXTENSION) && defined(WMESPNOW)
+    RUN_TEST(test_bridge_device_discovery_and_parameters);
+#endif
     UNITY_END();
 
     return 0;

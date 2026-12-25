@@ -106,12 +106,16 @@ def patch_unified(args, options):
 
     json_flags['flash-discriminator'] = randint(1,2**32-1)
 
+    device_name = options.luaName
+    if args.rx_as_tx is not None:
+        device_name = UnifiedConfiguration.validateDeviceName(os.environ.get("ELRS_DEVICE_NAME")) or device_name
+
     UnifiedConfiguration.doConfiguration(
         args.file,
         JSONEncoder().encode(json_flags),
         args.target,
         None,
-        options.luaName,
+        device_name,
         args.rx_as_tx
     )
 
@@ -229,6 +233,12 @@ def main():
     parser.add_argument("file", nargs="?", type=argparse.FileType("r+b"))
 
     args = parser.parse_args()
+
+    if args.rx_as_tx is not None:
+        try:
+            UnifiedConfiguration.validateDeviceName(os.environ.get("ELRS_DEVICE_NAME"))
+        except ValueError as error:
+            parser.error(str(error))
 
     if args.dir is not None:
         os.chdir(args.dir)

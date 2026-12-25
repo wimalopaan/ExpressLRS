@@ -56,6 +56,12 @@
 
 #if defined(TARGET_TX)
 #include "wifiJoystick.h"
+#if defined(PLATFORM_ESP32)
+#include "handset.h"
+#endif
+#if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
+#include "WmAnalogArming.h"
+#endif
 #if defined(WMEXTENSION) && defined(WMESPNOW)
 #include "WmTxEspNow.h"
 #endif
@@ -157,6 +163,17 @@ static void commitConfig()
 
 void setWifiUpdateMode()
 {
+#if defined(TARGET_TX) && defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
+  if (connectionState != wifiUpdate
+#if defined(WMESPNOW)
+      && !WmTxEspNow::bridgeMode()
+#endif
+  )
+  {
+    ERRLN("Analog TX WiFi requires a disarmed CRSF command");
+    return;
+  }
+#endif
   InBindingMode = false;
 #if defined(TARGET_RX)
   // The radio is stopped so the RX cannot connect and fly with WiFi on
@@ -165,6 +182,22 @@ void setWifiUpdateMode()
   setConnectionState(wifiUpdate);
 #endif
 }
+
+#if defined(TARGET_TX) && defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
+bool setWifiUpdateModeFromCrsf()
+{
+#if defined(WMESPNOW)
+  const auto source = WmTxEspNow::startup.source.load();
+  if (source == WmTxBridge::StartupSource::Waiting || source == WmTxBridge::StartupSource::StoppingWifi)
+    return false;
+#endif
+  if (WmAnalogArming::activeArmed(millis()))
+    return false;
+  InBindingMode = false;
+  setConnectionState(wifiUpdate);
+  return true;
+}
+#endif
 
 #if defined(TARGET_RX)
 // Called when WiFi is requested by the TX over the link (from the Lua) or by holding
@@ -512,6 +545,7 @@ static void GetConfiguration(AsyncWebServerRequest *request)
     settings["git-commit"] = commit;
     settings["radio_failed"] = connectionState == radioFailed;
     settings["hardware_undefined"] = connectionState == hardwareUndefined;
+    settings["hardware_available"] = getHardware().length() != 0;
 #if defined(TARGET_TX)
     settings["module-type"] = "TX";
 #endif
@@ -686,7 +720,7 @@ static void GetConfiguration(AsyncWebServerRequest *request)
     settings["voltage_source_count"] = getDefinedVoltageSourceCount();
     WmWeb::addSettings(settings);
 #endif
-    if (connectionState != radioFailed)
+    if (connectionState != radioFailed && webRadioEnabled())
     {
 #if defined(RADIO_SX127X)
     settings["radio-type"] = "SX127X";
@@ -711,6 +745,13 @@ static void GetConfiguration(AsyncWebServerRequest *request)
     settings["reg_domain_low"] = FHSSconfig->domain;
     settings["reg_domain_high"] = FHSSconfigDualBand->domain;
 #endif
+    }
+    else if (!webRadioEnabled())
+    {
+      settings["radio-type"] = "None";
+      settings["has_low_band"] = false;
+      settings["has_high_band"] = false;
+      settings["reg_domain_high"] = "N/A";
     }
   }
 
@@ -1220,6 +1261,10 @@ static bool initialize()
   #if defined(PLATFORM_ESP8266)
   WiFi.forceSleepBegin();
   #endif
+#if !(defined(TARGET_TX) && defined(WMEXTENSION) && defined(WMRXTX_ANALOG)) || defined(WMESPNOW)
+#if defined(TARGET_TX) && defined(WMEXTENSION) && defined(WMRXTX_ANALOG) && defined(WMESPNOW)
+  if (WmTxEspNow::bridgeMode())
+#endif
   registerButtonFunction(ACTION_START_WIFI, [](){
 #if defined(TARGET_RX)
     // Holding the button is a deliberate request, like the Lua, so keep the radio running
@@ -1228,6 +1273,7 @@ static bool initialize()
     setWifiUpdateMode();
 #endif
   });
+#endif
   return true;
 }
 
@@ -1332,9 +1378,12 @@ static void startMDNS()
   #endif
 
   #if defined(TARGET_TX) && defined(PLATFORM_ESP32)
-    MDNS.addService("elrs", "udp", JOYSTICK_PORT);
-    MDNS.addServiceTxt("elrs", "udp", "device", (const char *)device_name);
-    MDNS.addServiceTxt("elrs", "udp", "version", String(JOYSTICK_VERSION).c_str());
+    if (handset)
+    {
+      MDNS.addService("elrs", "udp", JOYSTICK_PORT);
+      MDNS.addServiceTxt("elrs", "udp", "device", (const char *)device_name);
+      MDNS.addServiceTxt("elrs", "udp", "version", String(JOYSTICK_VERSION).c_str());
+    }
   #endif
 }
 
@@ -1423,7 +1472,8 @@ static void startServices()
     server.on("/gps", HTTP_GET, GetGpsStatus);
   #endif
   #if defined(TARGET_TX) && defined(PLATFORM_ESP32)
-    server.on("/udpcontrol", HTTP_POST, WebUdpControl);
+    if (handset)
+      server.on("/udpcontrol", HTTP_POST, WebUdpControl);
   #endif
 
   server.addHandler(new AsyncCallbackJsonWebHandler("/config", UpdateConfiguration));
@@ -1462,7 +1512,8 @@ static void startServices()
   startMDNS();
 
   #if defined(TARGET_TX) && defined(PLATFORM_ESP32)
-    WifiJoystick::StartJoystickService();
+    if (handset)
+      WifiJoystick::StartJoystickService();
   #endif
 
   servicesStarted = true;
@@ -1628,6 +1679,12 @@ static int timeout()
     return event();
 
   #if defined(TARGET_TX)
+#if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
+#if defined(WMESPNOW)
+  if (!WmTxEspNow::bridgeMode())
+#endif
+    return DURATION_NEVER;
+#endif
   // if webupdate was requested before or .wifi_auto_on_interval has elapsed but uart is not detected
   // start webupdate, there might be wrong configuration flashed.
   if(firmwareOptions.wifi_auto_on_interval != -1 && webserverPreventAutoStart == false && connectionState < wifiUpdate && !wifiStarted){

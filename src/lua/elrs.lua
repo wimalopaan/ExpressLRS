@@ -26,6 +26,7 @@ local elrsFlags = 0
 local elrsFlagsInfo = ""
 local fields_count = 0
 local devicesRefreshTimeout = 50
+local bridgeFallbackDeadline = nil
 local currentFolderId = nil
 local currentFolderName = nil
 local commandRunningIndicator = 1
@@ -411,6 +412,9 @@ local function parseDeviceInfoMessage(data)
   device.fldcnt = data[offset + 12]
   device.isElrs = fieldGetValue(data, offset, 4) == 0x454C5253 -- SerialNumber = 'E L R S'
 
+  if id == 0xE0 and deviceId == 0xEE and not getDevice(0xEE) and not bridgeFallbackDeadline then
+    bridgeFallbackDeadline = getTime() + 100
+  end
   if deviceId == id then
     changeDeviceId(id)
   end
@@ -562,12 +566,20 @@ local function refreshNext(skipPush)
   if skipPush then return end
 
   local time = getTime()
+  if bridgeFallbackDeadline and time >= bridgeFallbackDeadline then
+    bridgeFallbackDeadline = nil
+    if deviceId == 0xEE and not getDevice(0xEE) and getDevice(0xE0) then
+      changeDeviceId(0xE0)
+      forceRedraw = true
+    end
+  end
   if fieldPopup then
     if time > fieldTimeout and fieldPopup.status ~= 3 then
       crossfireTelemetryPush(0x2D, { deviceId, handsetId, fieldPopup.id, 6 }) -- lcsQuery
       fieldTimeout = time + fieldPopup.timeout
     end
-  elseif time > devicesRefreshTimeout and #devices == 0 then
+  elseif time > devicesRefreshTimeout and
+      (#devices == 0 or (getDevice(0xE0) and not getDevice(0xEE))) then
     forceRedraw = true -- handles initial screen draw
     devicesRefreshTimeout = time + 100 -- 1s
     crossfireTelemetryPush(0x28, { 0x00, 0xEA })

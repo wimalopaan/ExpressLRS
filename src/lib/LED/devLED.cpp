@@ -5,6 +5,10 @@
 
 #if defined(TARGET_TX)
 #include "POWERMGNT.h"
+#if defined(WMEXTENSION) && defined(WMESPNOW)
+#include "WmTxBridgeLed.h"
+#include "WmTxEspNow.h"
+#endif
 #endif
 
 constexpr uint8_t LEDSEQ_RADIO_FAILED[] = { 20, 100 }; // 200ms on, 1000ms off
@@ -21,6 +25,22 @@ static uint8_t _count;
 static uint8_t _counter = 0;
 static bool hasRGBLeds = false;
 static bool hasGBLeds = false;
+
+#if defined(TARGET_TX) && defined(WMEXTENSION) && defined(WMESPNOW)
+static int bridgeLED()
+{
+    const bool wifi = connectionState == wifiUpdate || wifiModeActive;
+    const bool on = WmTxBridge::ledOn(wifi, WmTxEspNow::bridgeConnected(), millis());
+    if (GPIO_PIN_LED_RED != UNDEF_PIN)
+        digitalWrite(GPIO_PIN_LED_RED, on ^ GPIO_LED_RED_INVERTED);
+    if (GPIO_PIN_LED_GREEN != UNDEF_PIN)
+        digitalWrite(GPIO_PIN_LED_GREEN, (GPIO_PIN_LED_RED == UNDEF_PIN && on) ^ GPIO_LED_GREEN_INVERTED);
+    if (GPIO_PIN_LED_BLUE != UNDEF_PIN)
+        digitalWrite(GPIO_PIN_LED_BLUE,
+                     (GPIO_PIN_LED_RED == UNDEF_PIN && GPIO_PIN_LED_GREEN == UNDEF_PIN && on) ^ GPIO_LED_BLUE_INVERTED);
+    return 50;
+}
+#endif
 
 static uint16_t updateLED()
 {
@@ -86,6 +106,10 @@ static bool initialize()
 
 static int timeout()
 {
+#if defined(TARGET_TX) && defined(WMEXTENSION) && defined(WMESPNOW)
+    if (WmTxEspNow::bridgeMode() && connectionState < FAILURE_STATES)
+        return bridgeLED();
+#endif
     return updateLED();
 }
 
@@ -119,6 +143,10 @@ static void setPowerLEDs()
 
 static int event()
 {
+#if defined(TARGET_TX) && defined(WMEXTENSION) && defined(WMESPNOW)
+    if (WmTxEspNow::bridgeMode() && connectionState < FAILURE_STATES)
+        return bridgeLED();
+#endif
     #if defined(TARGET_TX)
         setPowerLEDs();
     #else

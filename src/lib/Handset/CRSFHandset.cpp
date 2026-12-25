@@ -38,6 +38,15 @@ uint32_t CRSFHandset::BadPktsCountResult = 0;
 
 bool CRSFHandset::halfDuplex = false;
 
+#if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
+const CRSFConnector *CRSFHandset::serialConnector = nullptr;
+
+bool CRSFHandset::isSerialConnector(const CRSFConnector *connector)
+{
+    return connector && connector == serialConnector;
+}
+#endif
+
 /// OpenTX mixer sync ///
 static constexpr int32_t OpenTXsyncPacketInterval = 200; // in ms
 static constexpr int32_t OpenTXsyncOffsetSafeMargin = 1000; // 100us
@@ -52,6 +61,9 @@ static constexpr int UARTwdtInterval = 1000;
 
 void CRSFHandset::Begin()
 {
+#if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
+    serialConnector = this;
+#endif
     DBGLN("About to start CRSF task...");
 
     addDevice(CRSF_ADDRESS_ELRS_LUA);
@@ -92,6 +104,9 @@ void CRSFHandset::Begin()
 
 void CRSFHandset::End()
 {
+#if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
+    serialConnector = nullptr;
+#endif
     uint32_t startTime = millis();
     while (SerialOutFIFO.peek() > 0)
     {

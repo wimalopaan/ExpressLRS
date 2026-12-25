@@ -10,6 +10,12 @@
 #include "msp.h"
 #include "msptypes.h"
 #include "config.h"
+#if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
+#include "WmAnalogArming.h"
+#if defined(WMESPNOW)
+#include "WmTxEspNow.h"
+#endif
+#endif
 
 #if defined(PLATFORM_ESP32)
 RTC_DATA_ATTR int rtcModelId = 0;
@@ -33,18 +39,70 @@ void TXModuleEndpoint::begin()
 
 bool TXModuleEndpoint::handleRaw(const CRSFConnector *connector, const crsf_header_t *message)
 {
+#if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
+#if defined(WMESPNOW)
+    if (!WmTxEspNow::bridgeMode())
+#endif
+    if (rejectUntrustedWifiWrite(connector, message))
+        return true;
+#endif
     if (message->type == CRSF_FRAMETYPE_RC_CHANNELS_PACKED)
     {
+#if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
+        bool fromSerial = CRSFHandset::isSerialConnector(connector);
+        bool updateChannels = true;
+        bool fromWireless = false;
+#if defined(WMESPNOW)
+        if (!WmTxEspNow::bridgeMode())
+#endif
+        {
+#if defined(WMESPNOW)
+            const bool wireless = WmTxEspNow::startup.source.load() == WmTxBridge::StartupSource::Wireless;
+            fromWireless = wireless && WmTxEspNow::isWirelessConnector(connector);
+            if (wireless && fromSerial)
+                updateChannels = false;
+            if (!fromSerial && !fromWireless)
+#else
+            if (!fromSerial)
+#endif
+                return true;
+            const auto baseSize = CRSF_FRAME_SIZE(sizeof(crsf_channels_t));
+            if (message->frame_size != baseSize && message->frame_size != baseSize + 1)
+            {
+                ERRLN("Invalid serial CRSF channel frame length");
+                return true;
+            }
+        }
+#endif
 #if defined(WMEXTENSION) && defined(WMCRSF_CHAN_EXT)
+#if defined(WMRXTX_ANALOG)
+        RcPacketToChannelsData(message, 0, fromSerial, updateChannels, fromWireless);
+#else
         RcPacketToChannelsData(message, 0);
+#endif
+#else
+#if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
+        RcPacketToChannelsData(message, fromSerial, updateChannels, fromWireless);
 #else
         RcPacketToChannelsData(message);
+#endif
 #endif
         return true;    // do NOT forward channel data via CRSF, as we have 'magic' OTA encoding
     }
 #if defined(WMEXTENSION) && defined(WMCRSF_CHAN_EXT)
     else if (message->type == CRSF_FRAMETYPE_RC_CHANNELS_EXTENDED)
     {
+#if defined(WMRXTX_ANALOG) && defined(WMESPNOW)
+        if (WmTxEspNow::startup.source.load() == WmTxBridge::StartupSource::Wireless)
+        {
+            if (!WmTxEspNow::isWirelessConnector(connector) ||
+                (message->frame_size != CRSF_FRAME_SIZE(sizeof(crsf_channels_t)) &&
+                 message->frame_size != CRSF_FRAME_SIZE(sizeof(crsf_channels_t)) + 1))
+                return true;
+            RcPacketToChannelsData(message, 16, false, true, true);
+            return true;
+        }
+#endif
         RcPacketToChannelsData(message, 16);
         return true;    // do NOT forward channel data via CRSF, as we have 'magic' OTA encoding
     }
@@ -106,7 +164,11 @@ void TXModuleEndpoint::handleMessage(const crsf_header_t *message)
 }
 
 #if !(defined(WMEXTENSION) && defined(WMCRSF_CHAN_EXT))
-void TXModuleEndpoint::RcPacketToChannelsData(const crsf_header_t *message) // data is packed as 11 bits per channel
+void TXModuleEndpoint::RcPacketToChannelsData(const crsf_header_t *message
+#if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
+                                               , bool fromSerial, bool updateChannels, bool fromWireless
+#endif
+)
 {
     const auto payload = (uint8_t *)message + sizeof(crsf_header_t);
     constexpr unsigned srcBits = 11;
@@ -166,6 +228,13 @@ void TXModuleEndpoint::RcPacketToChannelsData(const crsf_header_t *message) // d
     }
 
     // monitoring arming state
+#if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
+    if (fromSerial)
+        WmAnalogArming::serialState().observe(armCmd, millis());
+    else if (fromWireless)
+        WmAnalogArming::wirelessState().observe(armCmd, millis());
+    armCmd = WmAnalogArming::activeArmed(millis());
+#endif
     if (isArmed != armCmd)
     {
         isArmed = armCmd;
@@ -175,9 +244,11 @@ void TXModuleEndpoint::RcPacketToChannelsData(const crsf_header_t *message) // d
     }
 
 #if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
-    // the first ADC channels of ChannelData are owned by devADC
-    const uint8_t maxAdcChannels = std::min(MAX_ADC_CHANNELS, GPIO_PIN_ADC_INPUTS_COUNT);
-    handset->RCDataReceived(&localChannelData[maxAdcChannels], CRSF_NUM_CHANNELS - maxAdcChannels, maxAdcChannels);
+    if (updateChannels)
+    {
+        const uint8_t firstChannel = fromSerial ? std::min(MAX_ADC_CHANNELS, GPIO_PIN_ADC_INPUTS_COUNT) : 0;
+        handset->RCDataReceived(&localChannelData[firstChannel], CRSF_NUM_CHANNELS - firstChannel, firstChannel);
+    }
 #else
     handset->RCDataReceived(localChannelData, CRSF_NUM_CHANNELS);
 #endif

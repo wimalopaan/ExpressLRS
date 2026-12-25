@@ -1,6 +1,7 @@
 #include "options.h"
 
 #include "logging.h"
+#include "WmDeviceName.h"
 
 #define QUOTE(arg) #arg
 #define STR(macro) QUOTE(macro)
@@ -262,23 +263,18 @@ static bool options_LoadProductAndDeviceName(EspFlashStream &strmFlash)
 void options_SetEspNowDeviceName(const char *base)
 {
 #if defined(WMESPNOW_SLAVE)
-    constexpr char suffix[] = " Slave";
-    constexpr size_t maxBaseLen = ELRSOPTS_DEVICENAME_SIZE - (sizeof(suffix) - 1);
-    size_t len = strlen(base);
-    if (len > maxBaseLen)
-    {
-        len = maxBaseLen;
-        while (len > 0 && (static_cast<unsigned char>(base[len]) & 0xC0) == 0x80)
-        {
-            --len;
-        }
-    }
-    memmove(device_name, base, len);
-    memcpy(device_name + len, suffix, sizeof(suffix));
+    WmDeviceName::setWithSuffix(device_name, base, " Slave");
 #else
     if (device_name != base)
         strcpy(device_name, base);
 #endif
+}
+#endif
+
+#if defined(TARGET_TX) && defined(WMEXTENSION) && defined(WMESPNOW)
+void options_SetEspNowBridgeDeviceName()
+{
+    WmDeviceName::setWithSuffix(device_name, device_name, " Bridge");
 }
 #endif
 

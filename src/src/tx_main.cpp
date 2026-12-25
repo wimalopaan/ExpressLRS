@@ -39,6 +39,10 @@ void sendMAVLinkTelemetryToBackpack(uint8_t *) {}
 #include "TXOTAConnector.h"
 #include "TXUSBConnector.h"
 
+#if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
+#include "WmAnalogArming.h"
+#endif
+
 #if defined(WMEXTENSION) && defined(WMESPNOW)
 #include "WmTxEspNow.h"
 #ifndef WMTX_ESPNOW_UART_BAUD
@@ -147,6 +151,7 @@ device_affinity_t ui_devices[] = {
 static device_affinity_t bridge_devices[] = {
   {&TX_ESPNOW_device, 1},
   {&LED_device, 0},
+  {&RGB_device, 0},
   {&WIFI_device, 0},
   {&Button_device, 0},
 };
@@ -555,7 +560,15 @@ void ICACHE_RAM_ATTR SendRCdataToRF()
   bool dontSendChannelData = false;
 #if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
   uint32_t lastRcData = micros();
-  isArmed = true;
+  isArmed = WmAnalogArming::activeArmed(millis());
+#if defined(WMESPNOW)
+  if (!InBindingMode && WmTxEspNow::startup.source.load(std::memory_order_relaxed) == WmTxBridge::StartupSource::Wireless)
+  {
+    lastRcData = WmTxEspNow::wirelessRcMicros.load(std::memory_order_relaxed);
+    if (!lastRcData)
+      return;
+  }
+#endif
 #else
   uint32_t lastRcData = handset->GetRCdataLastRecv();
 #endif
@@ -767,6 +780,13 @@ static void UARTdisconnected()
 
 static void UARTconnected()
 {
+#if defined(WMEXTENSION) && defined(WMESPNOW) && defined(WMRXTX_ANALOG)
+  const auto source = WmTxEspNow::startup.source.load();
+  if (source == WmTxBridge::StartupSource::Waiting || source == WmTxBridge::StartupSource::StoppingWifi ||
+      (source == WmTxBridge::StartupSource::Analog && !WmTxEspNow::analogReady.load()) ||
+      (source == WmTxBridge::StartupSource::Wireless && !WmTxEspNow::wirelessRcMicros.load()))
+    return;
+#endif
   webserverPreventAutoStart = true;
   rfModeLastChangedMS = millis(); // force syncspam on first packets
 
@@ -1048,6 +1068,16 @@ void SendUIDOverMSP()
 
 static void EnterBindingMode()
 {
+#if defined(WMEXTENSION) && defined(WMESPNOW) && defined(WMRXTX_ANALOG)
+  const auto source = WmTxEspNow::startup.source.load();
+  if (source == WmTxBridge::StartupSource::Waiting || source == WmTxBridge::StartupSource::StoppingWifi ||
+      (source == WmTxBridge::StartupSource::Analog && !WmTxEspNow::analogReady.load()) ||
+      (source == WmTxBridge::StartupSource::Wireless && !WmTxEspNow::wirelessRcMicros.load()))
+  {
+    ERRLN("Binding unavailable until input selection completes");
+    return;
+  }
+#endif
   if (InBindingMode)
       return;
 
@@ -1473,11 +1503,21 @@ static void checkSendLinkStatsToHandset(uint32_t now)
 
 void setup()
 {
+#if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
+  (void)WmAnalogArming::serialState();
+  (void)WmAnalogArming::wirelessState();
+#endif
   if (setupHardwareFromOptions())
   {
 #if defined(WMEXTENSION) && defined(WMESPNOW)
     const bool validRadioMode = WmTxEspNow::selectRadioMode();
     standaloneBridge = !validRadioMode || WmTxEspNow::bridgeMode();
+#endif
+#if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
+#if defined(WMESPNOW)
+    if (!standaloneBridge)
+#endif
+      isArmed = true;
 #endif
     setupTarget();
 #if defined(WMEXTENSION) && defined(WMESPNOW)
@@ -1612,6 +1652,17 @@ void loop()
   }
 #endif
 
+#if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
+  static bool notifiedArmed = false;
+  const bool analogArmed = WmAnalogArming::activeArmed(now);
+  isArmed = analogArmed;
+  if (notifiedArmed != analogArmed)
+  {
+    notifiedArmed = analogArmed;
+    devicesTriggerEvent(EVENT_ARM_FLAG_CHANGED);
+  }
+#endif
+
   HandleUARTout(); // Only used for non-CRSF output
 
   #if defined(USE_BLE_JOYSTICK)
@@ -1628,6 +1679,18 @@ void loop()
 
   // Update UI devices
   devicesUpdate(now);
+
+#if defined(WMEXTENSION) && defined(WMESPNOW) && defined(WMRXTX_ANALOG)
+  static bool selectedInputStarted = false;
+  const auto source = WmTxEspNow::startup.source.load();
+  if (!selectedInputStarted && connectionState < wifiUpdate &&
+      ((source == WmTxBridge::StartupSource::Wireless && WmTxEspNow::wirelessRcMicros.load()) ||
+       (source == WmTxBridge::StartupSource::Analog && WmTxEspNow::analogReady.load())))
+  {
+    selectedInputStarted = true;
+    UARTconnected();
+  }
+#endif
 
   // Not a device because it must be run on the loop core
   checkBackpackUpdate();
