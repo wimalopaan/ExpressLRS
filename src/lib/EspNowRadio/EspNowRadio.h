@@ -9,7 +9,7 @@ public:
     using SentCallback = void (*)(const bool success);
 
     bool start(EspNowProtocol::Mac &mac, const ReceiveCallback receive, const SentCallback sent,
-               uint8_t channel, uint8_t txPowerDbm);
+               uint8_t channel, uint8_t txPowerDbm, bool allowChannelFallback = false);
     void stop();
     bool powerOff();
     bool setChannel(uint8_t channel);

@@ -5,6 +5,7 @@
 class EspNowSlaveLink
 {
 public:
+    explicit EspNowSlaveLink(EspNowProtocol::Profile profile = EspNowProtocol::Profile::Rx) : profile(profile) {}
     void reset(const EspNowProtocol::Uid &uid, const EspNowProtocol::Mac &mac, const uint32_t session, const uint32_t now);
     bool enqueue(const uint8_t *const data, const size_t size);
     bool tick(const uint32_t now, EspNowProtocol::Packet &packet);
@@ -13,6 +14,11 @@ public:
     bool popFrame(EspNowProtocol::Frame &frame)
     {
         return incoming.pop(frame);
+    }
+    void discardOutgoing()
+    {
+        outgoing.clear();
+        pendingFrames = 0;
     }
     void expire(const uint32_t now);
 
@@ -40,11 +46,14 @@ public:
     }
 
 private:
+    EspNowProtocol::Profile profile;
     EspNowProtocol::Uid uid{};
     EspNowProtocol::Mac mac{};
     EspNowProtocol::Mac master{};
     EspNowProtocol::Queue<EspNowProtocol::Frame> outgoing;
     EspNowProtocol::Queue<EspNowProtocol::Frame> incoming;
+    EspNowProtocol::TxReceivedIds receivedTxIds;
+    uint32_t nextTxId = 0;
     bool channelsValid = false;
     bool masterSeen = false;
     bool responseSent = false;

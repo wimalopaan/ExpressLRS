@@ -5,12 +5,17 @@
 #include "../test_msp/mock_serial.h"
 
 #include "CRSFRouter.h"
+#include "CRSFParser.h"
 #include "common.h"
 #include "options.h"
 
 using namespace std;
 
-uint32_t ChannelData[CRSF_NUM_CHANNELS];      // Current state of channels, CRSF format
+#if defined(WMEXTENSION) && defined(WMCRSF_CHAN_EXT)
+uint32_t ChannelData[CRSF_NUM_CHANNELS + CRSF_EXTRA_CHANNELS];
+#else
+uint32_t ChannelData[CRSF_NUM_CHANNELS];
+#endif
 
 GENERIC_CRC8 test_crc(CRSF_CRC_POLY);
 
@@ -107,10 +112,44 @@ void test_device_info(void)
 
     uint8_t *data = connector.data.data() + sizeof(crsf_ext_header_t);
     uint8_t compare [] = {'t', 'e', 's', 't', 'i', 'n', 'g', 0x0, 0x45, 0x4c, 0x52, 0x53, 0x0, 0x0, 0x0, 0x0, 0x0, 1, 2, 3, 0x0, 0x0};
+#if defined(WMEXTENSION) && defined(WMCRSF_CHAN_EXT)
+    compare[19] |= 0x80;
+#endif
 
     TEST_ASSERT_EQUAL_INT8_ARRAY(compare, data, sizeof(compare));
 
     TEST_ASSERT_EQUAL(test_crc.calc(connector.data.data() + 2, DEVICE_INFORMATION_LENGTH-3), connector.data.data()[DEVICE_INFORMATION_LENGTH - 1]);
+}
+
+void test_bridge_parser_accepts_transmitter_address_without_routing(void)
+{
+    uint8_t frame[] = {CRSF_ADDRESS_CRSF_TRANSMITTER, 4, CRSF_FRAMETYPE_HEARTBEAT, 0,
+                       CRSF_ADDRESS_RADIO_TRANSMITTER, 0};
+    frame[5] = test_crc.calc(frame + 2, 3);
+    connector.data.clear();
+    unsigned found = 0;
+    CRSFParser parser(false, true);
+    parser.processBytes(nullptr, frame, sizeof(frame), [&](const crsf_header_t *message) {
+        ++found;
+        TEST_ASSERT_EQUAL_UINT8_ARRAY(frame, reinterpret_cast<const uint8_t *>(message), sizeof(frame));
+    });
+    TEST_ASSERT_EQUAL_UINT(1, found);
+    TEST_ASSERT_TRUE(connector.data.empty());
+
+    frame[5] ^= 1;
+    parser.processBytes(nullptr, frame, sizeof(frame), [&](const crsf_header_t *) { ++found; });
+    TEST_ASSERT_EQUAL_UINT(1, found);
+}
+
+void test_default_parser_still_routes_frames(void)
+{
+    uint8_t frame[] = {CRSF_SYNC_BYTE, 2, CRSF_FRAMETYPE_LINK_STATISTICS, 0};
+    frame[3] = test_crc.calc(frame + 2, 1);
+    connector.data.clear();
+    CRSFParser parser;
+    parser.processBytes(nullptr, frame, sizeof(frame));
+    TEST_ASSERT_EQUAL_UINT(sizeof(frame), connector.data.size());
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(frame, connector.data.data(), sizeof(frame));
 }
 
 // Unity setup/teardown
@@ -127,6 +166,8 @@ int main(int argc, char **argv)
     RUN_TEST(test_frame_fits_buffer);
     RUN_TEST(test_ver_to_u32);
     RUN_TEST(test_device_info);
+    RUN_TEST(test_bridge_parser_accepts_transmitter_address_without_routing);
+    RUN_TEST(test_default_parser_still_routes_frames);
     UNITY_END();
 
     return 0;

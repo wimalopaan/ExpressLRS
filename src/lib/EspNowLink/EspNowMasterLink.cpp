@@ -18,19 +18,54 @@ void EspNowMasterLink::reset(const Uid &newUid, const Mac &newMac, const uint32_
     lastCycle = now - CycleUs;
     waitStart = now;
     pendingQueueMask = 0;
+    channelVersion = pendingChannelVersion = 0;
+    pendingChannel = false;
+#if defined(WMEXTENSION) && defined(WMCRSF_CHAN_EXT)
+    extendedChannels = {};
+    extendedVersion = pendingExtendedVersion = 0;
+    extendedValid = pendingExtended = false;
+#endif
+    nextTxId = 0;
+    receivedTxIds.clear();
+    previousTxPeer = {};
     errorCount = 0;
 }
 
 bool EspNowMasterLink::enqueue(const uint8_t *const data, const size_t size, uint8_t exclude)
 {
-    if (!validFrame(data, size) || data[2] == CRSF_FRAMETYPE_RC_CHANNELS_PACKED)
+    if (!validFrame(data, size) || (profile == Profile::Rx && data[2] == CRSF_FRAMETYPE_RC_CHANNELS_PACKED))
     {
         ++errorCount;
         return false;
     }
-    if (!allowsDownlink(data[2]))
+    if (profile == Profile::Rx && !allowsDownlink(data[2]))
         return false;
     Frame frame{Span<const uint8_t>{data, size}};
+    if (profile == Profile::Tx && ++nextTxId == 0)
+        ++nextTxId;
+    if (profile == Profile::Tx)
+        frame.txId = nextTxId;
+    if (profile == Profile::Tx && data[2] == CRSF_FRAMETYPE_RC_CHANNELS_PACKED)
+    {
+        channels = frame;
+        channelsValid = true;
+        ++channelVersion;
+        return true;
+    }
+#if defined(WMEXTENSION) && defined(WMCRSF_CHAN_EXT)
+    if (profile == Profile::Tx && data[2] == CRSF_FRAMETYPE_RC_CHANNELS_EXTENDED)
+    {
+        if (size != 26 && size != 27)
+        {
+            ++errorCount;
+            return false;
+        }
+        extendedChannels = frame;
+        extendedValid = true;
+        ++extendedVersion;
+        return true;
+    }
+#endif
     uint8_t recipients = peerMask();
     if (exclude < MaxSlaves)
     {
@@ -54,15 +89,40 @@ void EspNowMasterLink::setChannels(const Frame &frame, const bool valid)
 
 void EspNowMasterLink::beginPacket(Packet &packet)
 {
-    writeMasterHeader(packet, uid, session, sequence, channelsValid ? channels.channelMask : 0, activeSlot);
+    writeMasterHeader(packet, uid, session, sequence,
+                      profile == Profile::Rx && channelsValid ? channels.channelMask : 0,
+                      activeSlot, profile);
     pendingQueueMask = 0;
+    pendingChannel = false;
+#if defined(WMEXTENSION) && defined(WMCRSF_CHAN_EXT)
+    pendingExtended = false;
+#endif
     awaitingSend = true;
 }
 
 void EspNowMasterLink::appendQueued(Packet &packet)
 {
     // The RC frame plus all appended frames must fit into the slave's receive queue.
-    size_t frames = 1;
+    size_t frames = profile == Profile::Rx ? 1 : 0;
+    if (profile == Profile::Tx && channelsValid)
+    {
+        if (!packet.appendTx(channels))
+        {
+            ++errorCount;
+            return;
+        }
+        pendingChannel = true;
+        pendingChannelVersion = channelVersion;
+        ++frames;
+    }
+#if defined(WMEXTENSION) && defined(WMCRSF_CHAN_EXT)
+    if (profile == Profile::Tx && extendedValid && packet.appendTx(extendedChannels))
+    {
+        pendingExtended = true;
+        pendingExtendedVersion = extendedVersion;
+        ++frames;
+    }
+#endif
     for (uint8_t i = 0; i < outgoing.size && frames < QueueSize; ++i)
     {
         auto &entry = outgoing.at(i);
@@ -70,7 +130,7 @@ void EspNowMasterLink::appendQueued(Packet &packet)
             entry.recipients = peerMask();
         if (!(entry.recipients & (1 << activeSlot)))
             continue;
-        if (!packet.append(entry.frame))
+        if (!(profile == Profile::Tx ? packet.appendTx(entry.frame) : packet.append(entry.frame)))
             break;
         ++frames;
         pendingQueueMask |= uint16_t(1) << i;
@@ -99,7 +159,7 @@ bool EspNowMasterLink::tick(const uint32_t now, Packet &packet)
     if (awaitingSend)
         return false;
     discardDelivered();
-    if (channels.size == 0)
+    if (profile == Profile::Rx && channels.size == 0)
         return false;
     switch (phase)
     {
@@ -110,7 +170,7 @@ bool EspNowMasterLink::tick(const uint32_t now, Packet &packet)
         phase = Phase::Idle;
         break;
     case Phase::Idle:
-        if (uint32_t(now - lastCycle) < CycleUs)
+        if (uint32_t(now - lastCycle) < (profile == Profile::Tx ? 1000U : CycleUs))
             return false;
         lastCycle = now;
         activeSlot = 0;
@@ -132,6 +192,11 @@ bool EspNowMasterLink::tick(const uint32_t now, Packet &packet)
     case Phase::Polling:
         while (activeSlot < MaxSlaves && peers[activeSlot].mac == EmptyMac)
             ++activeSlot;
+        if (profile == Profile::Tx && activeSlot == MaxSlaves && peerMask())
+        {
+            phase = Phase::Idle;
+            return false;
+        }
         ++sequence;
         if (activeSlot == MaxSlaves)
         {
@@ -155,7 +220,7 @@ bool EspNowMasterLink::buildPacket(Packet &packet)
     beginPacket(packet);
     if (activeSlot == NoSlot)
         return true;
-    if (!packet.append(channels))
+    if (profile == Profile::Rx && !packet.append(channels))
     {
         awaitingSend = false;
         ++errorCount;
@@ -173,6 +238,12 @@ void EspNowMasterLink::sent(const uint32_t now, const bool success)
     waitStart = now;
     if (success)
     {
+        if (profile == Profile::Tx && pendingChannel && pendingChannelVersion == channelVersion)
+            channelsValid = false;
+#if defined(WMEXTENSION) && defined(WMCRSF_CHAN_EXT)
+        if (profile == Profile::Tx && pendingExtended && pendingExtendedVersion == extendedVersion)
+            extendedValid = false;
+#endif
         if (activeSlot != NoSlot)
         {
             for (uint8_t i = 0; i < outgoing.size; ++i)
@@ -185,27 +256,40 @@ void EspNowMasterLink::sent(const uint32_t now, const bool success)
         ++errorCount;
     }
     pendingQueueMask = 0;
+    pendingChannel = false;
+#if defined(WMEXTENSION) && defined(WMCRSF_CHAN_EXT)
+    pendingExtended = false;
+#endif
 }
 
 void EspNowMasterLink::acceptFrames(const Span<const uint8_t> frames, const uint8_t peerSlot)
 {
-    forEachFrame(frames, [this, peerSlot](Frame &frame) {
-        if (frame.data[2] == CRSF_FRAMETYPE_RC_CHANNELS_PACKED)
+    const auto accept = [this, peerSlot](Frame &frame) {
+        if (profile == Profile::Tx && !isTxRcFrame(frame.data[2]) && receivedTxIds.contains(frame.txId))
+            return;
+        if (profile == Profile::Rx && frame.data[2] == CRSF_FRAMETYPE_RC_CHANNELS_PACKED)
         {
             ++errorCount;
             return;
         }
-        aliasOrigin(frame, peerSlot);
+        if (profile == Profile::Rx)
+            aliasOrigin(frame, peerSlot);
         frame.sourceSlot = peerSlot;
         if (!incoming.push(frame))
             ++errorCount;
-    });
+        else if (profile == Profile::Tx && !isTxRcFrame(frame.data[2]))
+            receivedTxIds.remember(frame.txId);
+    };
+    if (profile == Profile::Tx)
+        forEachTxFrame(frames, accept);
+    else
+        forEachFrame(frames, accept);
 }
 
 bool EspNowMasterLink::receive(const Mac &source, const uint8_t *const data, const size_t size, const uint32_t receivedAt)
 {
     PacketView packet;
-    if (!decodePacket(source, Span<const uint8_t>{data, size}, uid, mac, packet))
+    if (!decodePacket(source, Span<const uint8_t>{data, size}, uid, mac, packet, profile))
     {
         ++errorCount;
         return false;
@@ -224,10 +308,15 @@ bool EspNowMasterLink::acceptJoin(const Mac &source, const uint32_t receivedAt)
     for (const Peer &peer : peers)
         if (peer.mac == source)
             return true;
-    for (Peer &peer : peers)
+    for (uint8_t i = 0; i < (profile == Profile::Tx ? 1 : MaxSlaves); ++i)
     {
+        Peer &peer = peers[i];
         if (peer.mac == EmptyMac)
         {
+            if (profile == Profile::Tx && source != previousTxPeer)
+                receivedTxIds.clear();
+            if (profile == Profile::Tx)
+                previousTxPeer = source;
             peer.mac = source;
             peer.lastSeen = receivedAt;
             return true;

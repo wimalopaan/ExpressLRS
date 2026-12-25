@@ -39,6 +39,14 @@ void sendMAVLinkTelemetryToBackpack(uint8_t *) {}
 #include "TXOTAConnector.h"
 #include "TXUSBConnector.h"
 
+#if defined(WMEXTENSION) && defined(WMESPNOW)
+#include "WmTxEspNow.h"
+#ifndef WMTX_ESPNOW_UART_BAUD
+#define WMTX_ESPNOW_UART_BAUD 400000
+#endif
+static_assert(WMTX_ESPNOW_UART_BAUD > 0, "Invalid TX ESP-NOW UART baud rate");
+#endif
+
 #if defined(PLATFORM_ESP8266)
 #include <user_interface.h>
 #endif
@@ -113,6 +121,9 @@ CRSFParser crsfParser;
 
 device_affinity_t ui_devices[] = {
   {&Handset_device, 1},
+#if defined(WMEXTENSION) && defined(WMESPNOW)
+  {&TX_ESPNOW_device, 1},
+#endif
   {&LED_device, 0},
   {&RGB_device, 0},
   {&TXLUA_device, 1},
@@ -131,6 +142,19 @@ device_affinity_t ui_devices[] = {
 #endif
   {&VTX_device, 0}
 };
+
+#if defined(WMEXTENSION) && defined(WMESPNOW)
+static device_affinity_t bridge_devices[] = {
+  {&TX_ESPNOW_device, 1},
+  {&LED_device, 0},
+  {&WIFI_device, 0},
+  {&Button_device, 0},
+};
+static device_affinity_t invalid_bridge_devices[] = {
+  {&WIFI_device, 0},
+};
+static bool standaloneBridge = false;
+#endif
 
 
 static bool diversityAntennaState = LOW;
@@ -759,6 +783,14 @@ static void UARTconnected()
   hwTimer::resume();
 }
 
+#if defined(WMEXTENSION) && defined(WMESPNOW)
+static void serialUARTdisconnected()
+{
+  if (!WmTxEspNow::serialDisconnected())
+    UARTdisconnected();
+}
+#endif
+
 void ResetPower()
 {
   // Dynamic Power starts at MinPower unless armed
@@ -1272,6 +1304,23 @@ static void setupSerial()
 #endif
   BackpackOrLogStrm = serialPort;
 
+#if defined(WMEXTENSION) && defined(WMESPNOW)
+  if (WmTxEspNow::bridgeMode())
+  {
+#if defined(PLATFORM_ESP32_C3) || defined(PLATFORM_ESP32_S3)
+    USBSerial.begin(WMTX_ESPNOW_UART_BAUD);
+    USBSerial.setTimeout(0);
+    TxUSB = &USBSerial;
+#else
+    BackpackOrLogStrm = new NullStream();
+    Serial.begin(WMTX_ESPNOW_UART_BAUD);
+    Serial.setTimeout(0);
+    TxUSB = &Serial;
+#endif
+    return;
+  }
+#endif
+
 // Setup TxUSB
 #if defined(PLATFORM_ESP32_S3)
   // Because we have ARDUINO_USB_MODE enabled, we use USBSerial as the USB device.
@@ -1426,7 +1475,29 @@ void setup()
 {
   if (setupHardwareFromOptions())
   {
+#if defined(WMEXTENSION) && defined(WMESPNOW)
+    const bool validRadioMode = WmTxEspNow::selectRadioMode();
+    standaloneBridge = !validRadioMode || WmTxEspNow::bridgeMode();
+#endif
     setupTarget();
+#if defined(WMEXTENSION) && defined(WMESPNOW)
+    if (standaloneBridge)
+    {
+      if (validRadioMode)
+        devicesRegister(bridge_devices, ARRAY_SIZE(bridge_devices));
+      else
+      {
+        ERRLN("Invalid TX ESP-NOW radio or analog pin configuration");
+        devicesRegister(invalid_bridge_devices, ARRAY_SIZE(invalid_bridge_devices));
+      }
+      devicesInit();
+      setupBindingFromConfig();
+      config.Load();
+      setConnectionState(validRadioMode ? noCrossfire : hardwareUndefined);
+      devicesStart();
+      return;
+    }
+#endif
     // Register the devices with the framework
     devicesRegister(ui_devices, ARRAY_SIZE(ui_devices));
     // Initialise the devices
@@ -1447,7 +1518,12 @@ void setup()
       crsfRouter.addConnector(&usbConnector);
 
       // When a CRSF handset is detected, it will add itself to the router
+#if defined(WMEXTENSION) && defined(WMESPNOW)
+      WmTxEspNow::setConnectionCallbacks(UARTconnected, UARTdisconnected);
+      handset->registerCallbacks(UARTconnected, firmwareOptions.is_airport ? nullptr : serialUARTdisconnected);
+#else
       handset->registerCallbacks(UARTconnected, firmwareOptions.is_airport ? nullptr : UARTdisconnected);
+#endif
     }
 
     config.Load(); // Load the stored values from eeprom
@@ -1525,6 +1601,16 @@ extern void serializeCalibration();
 void loop()
 {
   uint32_t now = millis();
+
+#if defined(WMEXTENSION) && defined(WMESPNOW)
+  if (standaloneBridge)
+  {
+    devicesUpdate(now);
+    checkRebootTime(now);
+    executeDeferredFunction(micros());
+    return;
+  }
+#endif
 
   HandleUARTout(); // Only used for non-CRSF output
 

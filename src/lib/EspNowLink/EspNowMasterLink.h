@@ -5,6 +5,7 @@
 class EspNowMasterLink
 {
 public:
+    explicit EspNowMasterLink(EspNowProtocol::Profile profile = EspNowProtocol::Profile::Rx) : profile(profile) {}
     static bool allowsDownlink(const uint8_t type)
     {
 #if defined(WMESPNOW_TELEMETRY_BROADCAST)
@@ -45,6 +46,7 @@ public:
     }
 
 private:
+    EspNowProtocol::Profile profile;
     enum class Phase : uint8_t
     {
         Startup,
@@ -78,6 +80,19 @@ private:
     bool replyReceived = false;
     uint8_t activeSlot = EspNowProtocol::NoSlot;
     uint16_t pendingQueueMask = 0;
+    uint32_t channelVersion = 0;
+    uint32_t pendingChannelVersion = 0;
+    bool pendingChannel = false;
+#if defined(WMEXTENSION) && defined(WMCRSF_CHAN_EXT)
+    EspNowProtocol::Frame extendedChannels;
+    uint32_t extendedVersion = 0;
+    uint32_t pendingExtendedVersion = 0;
+    bool extendedValid = false;
+    bool pendingExtended = false;
+#endif
+    uint32_t nextTxId = 0;
+    EspNowProtocol::TxReceivedIds receivedTxIds;
+    EspNowProtocol::Mac previousTxPeer{};
     Phase phase = Phase::Startup;
     uint16_t sequence = 0;
     uint32_t session = 0;

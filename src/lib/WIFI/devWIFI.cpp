@@ -56,6 +56,9 @@
 
 #if defined(TARGET_TX)
 #include "wifiJoystick.h"
+#if defined(WMEXTENSION) && defined(WMESPNOW)
+#include "WmTxEspNow.h"
+#endif
 
 extern void setButtonColors(uint8_t b1, uint8_t b2);
 #endif
@@ -102,6 +105,15 @@ static bool force_update = false;
 static uint32_t totalSize;
 
 static const char VERSION[] = {LATEST_VERSION, 0};
+
+static bool webRadioEnabled()
+{
+#if defined(TARGET_TX) && defined(WMEXTENSION) && defined(WMESPNOW)
+  return WmTxEspNow::radioEnabled();
+#else
+  return isRadioEnabled();
+#endif
+}
 
 // Stop the radio and enter the wifiUpdate state, which also starts WiFi. Anything
 // that uses the radio from a web handler must call this first, as on an RX the link
@@ -1227,11 +1239,15 @@ static void startWiFi(unsigned long now)
 
 #if defined(TARGET_TX)
   if (connectionState < FAILURE_STATES) {
-    hwTimer::stop();
-    POWERMGNT::setPower(MinPower);
+    if (webRadioEnabled()) {
+      hwTimer::stop();
+      POWERMGNT::setPower(MinPower);
+    }
     setWifiUpdateMode();
-    DBGLN("Stopping Radio");
-    Radio.End();
+    if (webRadioEnabled()) {
+      DBGLN("Stopping Radio");
+      Radio.End();
+    }
   }
 #endif
 
@@ -1389,7 +1405,7 @@ static void startServices()
   server.on("/update", HTTP_OPTIONS, corsPreflightResponse);
   server.on("/forceupdate", WebUploadForceUpdateHandler);
   server.on("/forceupdate", HTTP_OPTIONS, corsPreflightResponse);
-  if (isRadioEnabled())
+  if (webRadioEnabled())
     server.on("/cw", HandleContinuousWave);
 
   WmWeb::registerRoutes(server, corsPreflightResponse);
@@ -1423,7 +1439,7 @@ static void startServices()
   #endif
 
   #if defined(RADIO_LR1121)
-    if (isRadioEnabled()) {
+    if (webRadioEnabled()) {
       server.on("/lr1121", HTTP_OPTIONS, corsPreflightResponse);
       addLR1121Handlers(server);
     }
