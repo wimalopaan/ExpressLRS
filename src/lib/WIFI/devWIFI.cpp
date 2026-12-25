@@ -60,7 +60,7 @@
 #include "handset.h"
 #endif
 #if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
-#include "WmAnalogArming.h"
+#include "WmAnalogWifi.h"
 #endif
 #if defined(WMEXTENSION) && defined(WMESPNOW)
 #include "WmTxEspNow.h"
@@ -164,11 +164,7 @@ static void commitConfig()
 void setWifiUpdateMode()
 {
 #if defined(TARGET_TX) && defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
-  if (connectionState != wifiUpdate
-#if defined(WMESPNOW)
-      && !WmTxEspNow::bridgeMode()
-#endif
-  )
+  if (connectionState != wifiUpdate && WmAnalogWifi::requiresCrsfAuthorization())
   {
     ERRLN("Analog TX WiFi requires a disarmed CRSF command");
     return;
@@ -182,22 +178,6 @@ void setWifiUpdateMode()
   setConnectionState(wifiUpdate);
 #endif
 }
-
-#if defined(TARGET_TX) && defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
-bool setWifiUpdateModeFromCrsf()
-{
-#if defined(WMESPNOW)
-  const auto source = WmTxEspNow::startup.source.load();
-  if (source == WmTxBridge::StartupSource::Waiting || source == WmTxBridge::StartupSource::StoppingWifi)
-    return false;
-#endif
-  if (WmAnalogArming::activeArmed(millis()))
-    return false;
-  InBindingMode = false;
-  setConnectionState(wifiUpdate);
-  return true;
-}
-#endif
 
 #if defined(TARGET_RX)
 // Called when WiFi is requested by the TX over the link (from the Lua) or by holding

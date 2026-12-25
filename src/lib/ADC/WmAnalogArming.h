@@ -9,7 +9,15 @@
 
 namespace WmAnalogArming
 {
-class SerialState
+enum class RcInput
+{
+    Serial,
+    SerialArmingOnly,
+    Wireless,
+    Other
+};
+
+class SourceState
 {
 public:
     void observe(bool armed, uint32_t now)
@@ -34,16 +42,29 @@ private:
     std::atomic<uint32_t> state{1};
 };
 
-__attribute__((always_inline)) inline SerialState &serialState()
+__attribute__((always_inline)) inline SourceState &serialState()
 {
-    static SerialState state;
+    static SourceState state;
     return state;
 }
 
-__attribute__((always_inline)) inline SerialState &wirelessState()
+__attribute__((always_inline)) inline SourceState &wirelessState()
 {
-    static SerialState state;
+    static SourceState state;
     return state;
+}
+
+inline bool serialInput(RcInput input)
+{
+    return input == RcInput::Serial || input == RcInput::SerialArmingOnly;
+}
+
+inline void observe(RcInput input, bool armed, uint32_t now)
+{
+    if (serialInput(input))
+        serialState().observe(armed, now);
+    else if (input == RcInput::Wireless)
+        wirelessState().observe(armed, now);
 }
 
 __attribute__((always_inline)) inline bool wirelessSelected()
@@ -58,10 +79,5 @@ __attribute__((always_inline)) inline bool wirelessSelected()
 __attribute__((always_inline)) inline bool activeArmed(uint32_t now)
 {
     return wirelessSelected() ? wirelessState().armed(now) : serialState().armed(now);
-}
-
-inline bool wifiCommandSourceAllowed(bool serial, bool wireless)
-{
-    return serial || (wireless && wirelessSelected());
 }
 }

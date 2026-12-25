@@ -147,6 +147,29 @@ static void analogStartupLocksTheSelectedSource()
     TEST_ASSERT_TRUE(selection.acceptWireless(5000));
 }
 
+static void rfReadinessTracksTheSelectedInput()
+{
+    WmTxBridge::StartupSelection selection;
+    std::atomic<bool> analogReady{false};
+    std::atomic<uint32_t> wirelessRcMicros{0};
+    TEST_ASSERT_TRUE(selection.readyForRf(analogReady, wirelessRcMicros));
+    selection.begin(true, 0);
+    TEST_ASSERT_FALSE(selection.readyForRf(analogReady, wirelessRcMicros));
+    selection.expire(3000);
+    TEST_ASSERT_FALSE(selection.readyForRf(analogReady, wirelessRcMicros));
+    selection.wifiStopped();
+    TEST_ASSERT_FALSE(selection.readyForRf(analogReady, wirelessRcMicros));
+    analogReady.store(true);
+    TEST_ASSERT_TRUE(selection.readyForRf(analogReady, wirelessRcMicros));
+    selection.begin(true, 4000);
+    TEST_ASSERT_TRUE(selection.acceptWireless(4001));
+    TEST_ASSERT_FALSE(selection.readyForRf(analogReady, wirelessRcMicros));
+    wirelessRcMicros.store(4001000);
+    TEST_ASSERT_TRUE(selection.readyForRf(analogReady, wirelessRcMicros));
+    wirelessRcMicros.store(0);
+    TEST_ASSERT_FALSE(selection.readyForRf(analogReady, wirelessRcMicros));
+}
+
 static void expiredWirelessChannelsStayInvalidAcrossClockWrap()
 {
     std::atomic<uint32_t> last{UINT32_MAX - 100};
@@ -501,6 +524,7 @@ int main()
     RUN_TEST(serialConfigurationDoesNotInterruptSelectedWirelessChannels);
     RUN_TEST(radioModeFollowsPinConfiguration);
     RUN_TEST(analogStartupLocksTheSelectedSource);
+    RUN_TEST(rfReadinessTracksTheSelectedInput);
     RUN_TEST(expiredWirelessChannelsStayInvalidAcrossClockWrap);
     RUN_TEST(txAndRxProfilesRejectEachOthersPackets);
     RUN_TEST(txProfileRejectsInvalidFramePrefixesAndPayloads);

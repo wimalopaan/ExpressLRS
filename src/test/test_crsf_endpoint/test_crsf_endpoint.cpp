@@ -589,6 +589,10 @@ void wmTxCalibrationKeepsBlobAndDirtyGating();
 void wmTxAnalogPreservesSamplingAndCalibration();
 void wmTxAnalogMenuKeepsOrderAndCallbacks();
 void wmTxChannelsWithoutAnalogKeepAllChannels();
+void wmWifiCommandRequiresTrustedFreshDisarmAndConfirmation();
+#if defined(WMESPNOW)
+void wmWifiCommandUsesOnlySelectedWirelessInput();
+#endif
 
 // --- Test Runner ---
 int main()
@@ -627,5 +631,9 @@ int main()
     RUN_TEST(wmTxAnalogPreservesSamplingAndCalibration);
     RUN_TEST(wmTxAnalogMenuKeepsOrderAndCallbacks);
     RUN_TEST(wmTxChannelsWithoutAnalogKeepAllChannels);
+    RUN_TEST(wmWifiCommandRequiresTrustedFreshDisarmAndConfirmation);
+#if defined(WMESPNOW)
+    RUN_TEST(wmWifiCommandUsesOnlySelectedWirelessInput);
+#endif
     return UNITY_END();
 }

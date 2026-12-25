@@ -4,7 +4,7 @@
 
 void analogArmingRequiresFreshSerialStatus()
 {
-    WmAnalogArming::SerialState state;
+    WmAnalogArming::SourceState state;
     TEST_ASSERT_TRUE(state.armed(0));
     state.observe(false, 10);
     TEST_ASSERT_FALSE(state.armed(10));
@@ -19,7 +19,7 @@ void analogArmingRequiresFreshSerialStatus()
 
 void analogArmingHandlesClockWrapAndStaleStatus()
 {
-    WmAnalogArming::SerialState state;
+    WmAnalogArming::SourceState state;
     state.observe(false, UINT32_MAX - 30);
     TEST_ASSERT_FALSE(state.armed(20));
     TEST_ASSERT_TRUE(state.armed(70));

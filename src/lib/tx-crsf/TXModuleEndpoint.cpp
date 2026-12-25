@@ -12,6 +12,7 @@
 #include "config.h"
 #if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
 #include "WmAnalogArming.h"
+#include "WmAnalogWifi.h"
 #if defined(WMESPNOW)
 #include "WmTxEspNow.h"
 #endif
@@ -40,27 +41,25 @@ void TXModuleEndpoint::begin()
 bool TXModuleEndpoint::handleRaw(const CRSFConnector *connector, const crsf_header_t *message)
 {
 #if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
-#if defined(WMESPNOW)
-    if (!WmTxEspNow::bridgeMode())
-#endif
-    if (rejectUntrustedWifiWrite(connector, message))
+    if (WmAnalogWifi::requiresCrsfAuthorization() && rejectUntrustedWifiWrite(connector, message))
         return true;
 #endif
     if (message->type == CRSF_FRAMETYPE_RC_CHANNELS_PACKED)
     {
 #if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
-        bool fromSerial = CRSFHandset::isSerialConnector(connector);
-        bool updateChannels = true;
-        bool fromWireless = false;
+        const bool fromSerial = CRSFHandset::isSerialConnector(connector);
+        auto input = fromSerial ? WmAnalogArming::RcInput::Serial : WmAnalogArming::RcInput::Other;
 #if defined(WMESPNOW)
         if (!WmTxEspNow::bridgeMode())
 #endif
         {
 #if defined(WMESPNOW)
             const bool wireless = WmTxEspNow::startup.source.load() == WmTxBridge::StartupSource::Wireless;
-            fromWireless = wireless && WmTxEspNow::isWirelessConnector(connector);
+            const bool fromWireless = wireless && WmTxEspNow::isWirelessConnector(connector);
             if (wireless && fromSerial)
-                updateChannels = false;
+                input = WmAnalogArming::RcInput::SerialArmingOnly;
+            else if (fromWireless)
+                input = WmAnalogArming::RcInput::Wireless;
             if (!fromSerial && !fromWireless)
 #else
             if (!fromSerial)
@@ -76,13 +75,13 @@ bool TXModuleEndpoint::handleRaw(const CRSFConnector *connector, const crsf_head
 #endif
 #if defined(WMEXTENSION) && defined(WMCRSF_CHAN_EXT)
 #if defined(WMRXTX_ANALOG)
-        RcPacketToChannelsData(message, 0, fromSerial, updateChannels, fromWireless);
+        RcPacketToChannelsData(message, 0, input);
 #else
         RcPacketToChannelsData(message, 0);
 #endif
 #else
 #if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
-        RcPacketToChannelsData(message, fromSerial, updateChannels, fromWireless);
+        RcPacketToChannelsData(message, input);
 #else
         RcPacketToChannelsData(message);
 #endif
@@ -99,7 +98,7 @@ bool TXModuleEndpoint::handleRaw(const CRSFConnector *connector, const crsf_head
                 (message->frame_size != CRSF_FRAME_SIZE(sizeof(crsf_channels_t)) &&
                  message->frame_size != CRSF_FRAME_SIZE(sizeof(crsf_channels_t)) + 1))
                 return true;
-            RcPacketToChannelsData(message, 16, false, true, true);
+            RcPacketToChannelsData(message, 16, WmAnalogArming::RcInput::Wireless);
             return true;
         }
 #endif
@@ -166,7 +165,7 @@ void TXModuleEndpoint::handleMessage(const crsf_header_t *message)
 #if !(defined(WMEXTENSION) && defined(WMCRSF_CHAN_EXT))
 void TXModuleEndpoint::RcPacketToChannelsData(const crsf_header_t *message
 #if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
-                                               , bool fromSerial, bool updateChannels, bool fromWireless
+                                               , WmAnalogArming::RcInput input
 #endif
 )
 {
@@ -229,10 +228,7 @@ void TXModuleEndpoint::RcPacketToChannelsData(const crsf_header_t *message
 
     // monitoring arming state
 #if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
-    if (fromSerial)
-        WmAnalogArming::serialState().observe(armCmd, millis());
-    else if (fromWireless)
-        WmAnalogArming::wirelessState().observe(armCmd, millis());
+    WmAnalogArming::observe(input, armCmd, millis());
     armCmd = WmAnalogArming::activeArmed(millis());
 #endif
     if (isArmed != armCmd)
@@ -244,9 +240,9 @@ void TXModuleEndpoint::RcPacketToChannelsData(const crsf_header_t *message
     }
 
 #if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
-    if (updateChannels)
+    if (input != WmAnalogArming::RcInput::SerialArmingOnly)
     {
-        const uint8_t firstChannel = fromSerial ? std::min(MAX_ADC_CHANNELS, GPIO_PIN_ADC_INPUTS_COUNT) : 0;
+        const uint8_t firstChannel = WmAnalogArming::serialInput(input) ? std::min(MAX_ADC_CHANNELS, GPIO_PIN_ADC_INPUTS_COUNT) : 0;
         handset->RCDataReceived(&localChannelData[firstChannel], CRSF_NUM_CHANNELS - firstChannel, firstChannel);
     }
 #else

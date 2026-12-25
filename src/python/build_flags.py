@@ -172,6 +172,7 @@ def wm_extensions_disable_for_native():
 
 wm_extensions_disable_for_native()
 
+# The override applies to all TX builds, including RX-as-TX, without a WM feature gate.
 device_name_override = os.environ.get("ELRS_DEVICE_NAME")
 if device_name_override is not None:
     slave_defines = ("WMEXTENSION", "WMESPNOW", "WMESPNOW_SLAVE")
