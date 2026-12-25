@@ -61,6 +61,14 @@ public:
             source.store(StartupSource::Analog);
     }
 
+    bool readyForRf(const std::atomic<bool> &analogReady, const std::atomic<uint32_t> &wirelessRcMicros) const
+    {
+        const auto selected = source.load();
+        return selected != StartupSource::Waiting && selected != StartupSource::StoppingWifi &&
+               (selected != StartupSource::Analog || analogReady.load()) &&
+               (selected != StartupSource::Wireless || wirelessRcMicros.load());
+    }
+
 private:
     uint32_t started = 0;
 };

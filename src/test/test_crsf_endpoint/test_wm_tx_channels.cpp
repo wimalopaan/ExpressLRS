@@ -9,13 +9,14 @@
 #include "CRSFHandset.h"
 #include "OTA.h"
 #include "WmAnalogArming.h"
+#include "WmAnalogWifi.h"
 #include <cstring>
 
 class WmChannelFixture
 {
 public:
     void RcPacketToChannelsData(const crsf_header_t *message, uint8_t offset,
-                                bool fromSerial = true, bool updateChannels = true, bool fromWireless = false);
+                                WmAnalogArming::RcInput input = WmAnalogArming::RcInput::Serial);
 };
 
 #define TXModuleEndpoint WmChannelFixture
@@ -107,7 +108,7 @@ void wmTxChannelsPreserveArmingOverridesAndAnalogOwnership()
     makeFrame(frame, values, true);
     frame[25] = 0;
     isArmed = true;
-    fixture.RcPacketToChannelsData((const crsf_header_t *)frame, 0, false, true);
+    fixture.RcPacketToChannelsData((const crsf_header_t *)frame, 0, WmAnalogArming::RcInput::Other);
     TEST_ASSERT_TRUE(isArmed);
     TEST_ASSERT_TRUE(WmAnalogArming::serialState().armed(50));
     TEST_ASSERT_EQUAL_UINT32(values[0], ChannelData[0]);
@@ -115,22 +116,22 @@ void wmTxChannelsPreserveArmingOverridesAndAnalogOwnership()
     const uint32_t firstChannel = ChannelData[0];
     values[0] = 700;
     makeFrame(frame, values, true);
-    fixture.RcPacketToChannelsData((const crsf_header_t *)frame, 0, true, false);
+    fixture.RcPacketToChannelsData((const crsf_header_t *)frame, 0, WmAnalogArming::RcInput::SerialArmingOnly);
     TEST_ASSERT_FALSE(isArmed);
     TEST_ASSERT_FALSE(WmAnalogArming::serialState().armed(50));
     TEST_ASSERT_EQUAL_UINT32(firstChannel, ChannelData[0]);
 #if defined(WMESPNOW)
     WmTxEspNow::startup.begin(true, 50);
-    TEST_ASSERT_TRUE(WmAnalogArming::wifiCommandSourceAllowed(true, false));
-    TEST_ASSERT_FALSE(WmAnalogArming::wifiCommandSourceAllowed(false, true));
-    TEST_ASSERT_FALSE(WmAnalogArming::wifiCommandSourceAllowed(false, false));
+    TEST_ASSERT_TRUE(WmAnalogWifi::commandSourceAllowed(true, false));
+    TEST_ASSERT_FALSE(WmAnalogWifi::commandSourceAllowed(false, true));
+    TEST_ASSERT_FALSE(WmAnalogWifi::commandSourceAllowed(false, false));
     TEST_ASSERT_TRUE(WmTxEspNow::startup.acceptWireless(51));
-    TEST_ASSERT_TRUE(WmAnalogArming::wifiCommandSourceAllowed(false, true));
-    TEST_ASSERT_FALSE(WmAnalogArming::wifiCommandSourceAllowed(false, false));
+    TEST_ASSERT_TRUE(WmAnalogWifi::commandSourceAllowed(false, true));
+    TEST_ASSERT_FALSE(WmAnalogWifi::commandSourceAllowed(false, false));
     nativeClockMs() = 52;
     WmAnalogArming::wirelessState().observe(true, 52);
     TEST_ASSERT_TRUE(WmAnalogArming::activeArmed(52));
-    fixture.RcPacketToChannelsData((const crsf_header_t *)frame, 0, false, true, true);
+    fixture.RcPacketToChannelsData((const crsf_header_t *)frame, 0, WmAnalogArming::RcInput::Wireless);
     TEST_ASSERT_FALSE(WmAnalogArming::activeArmed(52));
     TEST_ASSERT_FALSE(isArmed);
     WmAnalogArming::serialState().observe(true, 53);
@@ -138,11 +139,11 @@ void wmTxChannelsPreserveArmingOverridesAndAnalogOwnership()
     TEST_ASSERT_TRUE(WmAnalogArming::activeArmed(152));
     frame[25] = CRSF_CHANNELS_STATUS_ARMED;
     nativeClockMs() = 153;
-    fixture.RcPacketToChannelsData((const crsf_header_t *)frame, 0, false, true, true);
+    fixture.RcPacketToChannelsData((const crsf_header_t *)frame, 0, WmAnalogArming::RcInput::Wireless);
     TEST_ASSERT_TRUE(WmAnalogArming::activeArmed(153));
     WmTxEspNow::startup.begin(false, 154);
     TEST_ASSERT_TRUE(WmAnalogArming::activeArmed(154));
-    TEST_ASSERT_FALSE(WmAnalogArming::wifiCommandSourceAllowed(false, true));
+    TEST_ASSERT_FALSE(WmAnalogWifi::commandSourceAllowed(false, true));
 #endif
     handset = nullptr;
 }

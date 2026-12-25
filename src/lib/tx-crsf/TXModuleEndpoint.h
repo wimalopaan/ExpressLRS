@@ -1,6 +1,9 @@
 #ifndef TX_MODULE_ENDPOINT_H
 #define TX_MODULE_ENDPOINT_H
 #include "RxTxEndpoint.h"
+#if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
+#include "WmAnalogArming.h"
+#endif
 
 enum warningFlags
 {
@@ -29,13 +32,13 @@ public:
 #if defined(WMEXTENSION) && defined(WMCRSF_CHAN_EXT)
     void RcPacketToChannelsData(const crsf_header_t *message, uint8_t offset
 #if defined(WMRXTX_ANALOG)
-                                , bool fromSerial = true, bool updateChannels = true, bool fromWireless = false
+                                , WmAnalogArming::RcInput input = WmAnalogArming::RcInput::Serial
 #endif
     );
 #else
     void RcPacketToChannelsData(const crsf_header_t *message
 #if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
-                                , bool fromSerial = true, bool updateChannels = true, bool fromWireless = false
+                                , WmAnalogArming::RcInput input = WmAnalogArming::RcInput::Serial
 #endif
     );
 #endif

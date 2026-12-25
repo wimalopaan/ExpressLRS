@@ -781,10 +781,7 @@ static void UARTdisconnected()
 static void UARTconnected()
 {
 #if defined(WMEXTENSION) && defined(WMESPNOW) && defined(WMRXTX_ANALOG)
-  const auto source = WmTxEspNow::startup.source.load();
-  if (source == WmTxBridge::StartupSource::Waiting || source == WmTxBridge::StartupSource::StoppingWifi ||
-      (source == WmTxBridge::StartupSource::Analog && !WmTxEspNow::analogReady.load()) ||
-      (source == WmTxBridge::StartupSource::Wireless && !WmTxEspNow::wirelessRcMicros.load()))
+  if (!WmTxEspNow::startup.readyForRf(WmTxEspNow::analogReady, WmTxEspNow::wirelessRcMicros))
     return;
 #endif
   webserverPreventAutoStart = true;
@@ -1069,10 +1066,7 @@ void SendUIDOverMSP()
 static void EnterBindingMode()
 {
 #if defined(WMEXTENSION) && defined(WMESPNOW) && defined(WMRXTX_ANALOG)
-  const auto source = WmTxEspNow::startup.source.load();
-  if (source == WmTxBridge::StartupSource::Waiting || source == WmTxBridge::StartupSource::StoppingWifi ||
-      (source == WmTxBridge::StartupSource::Analog && !WmTxEspNow::analogReady.load()) ||
-      (source == WmTxBridge::StartupSource::Wireless && !WmTxEspNow::wirelessRcMicros.load()))
+  if (!WmTxEspNow::startup.readyForRf(WmTxEspNow::analogReady, WmTxEspNow::wirelessRcMicros))
   {
     ERRLN("Binding unavailable until input selection completes");
     return;

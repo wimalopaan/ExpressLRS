@@ -12,7 +12,7 @@
 
 void TXModuleEndpoint::RcPacketToChannelsData(const crsf_header_t *message, const uint8_t offset
 #if defined(WMRXTX_ANALOG)
-                                               , bool fromSerial, bool updateChannels, bool fromWireless
+                                               , WmAnalogArming::RcInput input
 #endif
 )
 {
@@ -20,7 +20,7 @@ void TXModuleEndpoint::RcPacketToChannelsData(const crsf_header_t *message, cons
     uint8_t rcPacketChannels = CRSF_NUM_CHANNELS;
     uint8_t rcPacketIndex = 0;
     uint8_t rcPacketOffset = offset;
-    if (fromSerial && offset < 16) {
+    if (WmAnalogArming::serialInput(input) && offset < 16) {
         const uint8_t maxAdcChannels = std::min(MAX_ADC_CHANNELS, GPIO_PIN_ADC_INPUTS_COUNT);
         rcPacketChannels -= maxAdcChannels;
         rcPacketIndex = maxAdcChannels;
@@ -71,10 +71,7 @@ void TXModuleEndpoint::RcPacketToChannelsData(const crsf_header_t *message, cons
         }
 
 #if defined(WMRXTX_ANALOG)
-        if (fromSerial)
-            WmAnalogArming::serialState().observe(armCmd, millis());
-        else if (fromWireless)
-            WmAnalogArming::wirelessState().observe(armCmd, millis());
+        WmAnalogArming::observe(input, armCmd, millis());
         armCmd = WmAnalogArming::activeArmed(millis());
 #endif
         if (isArmed != armCmd)
@@ -87,7 +84,7 @@ void TXModuleEndpoint::RcPacketToChannelsData(const crsf_header_t *message, cons
     }
 
 #if defined(WMRXTX_ANALOG)
-    if (updateChannels)
+    if (input != WmAnalogArming::RcInput::SerialArmingOnly)
         handset->RCDataReceived(&localChannelData[rcPacketIndex], rcPacketChannels, rcPacketOffset);
 #else
     handset->RCDataReceived(localChannelData, CRSF_NUM_CHANNELS, offset);

@@ -412,6 +412,7 @@ local function parseDeviceInfoMessage(data)
   device.fldcnt = data[offset + 12]
   device.isElrs = fieldGetValue(data, offset, 4) == 0x454C5253 -- SerialNumber = 'E L R S'
 
+  -- The shared Lua script also accepts the bridge address when no TX is found.
   if id == 0xE0 and deviceId == 0xEE and not getDevice(0xEE) and not bridgeFallbackDeadline then
     bridgeFallbackDeadline = getTime() + 100
   end
