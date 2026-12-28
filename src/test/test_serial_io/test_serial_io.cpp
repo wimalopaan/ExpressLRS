@@ -24,6 +24,10 @@ void test_wm_rx_bridge_model_timeout_and_new_session();
 void test_wm_rx_bridge_extended_channels_and_origins_expire();
 void test_wm_rx_bridge_led_tracks_pairing_model_rc_and_priority();
 void test_wm_rx_bridge_gpio_status_and_transitions();
+void test_wm_crsf_concatenates_available_frames();
+void test_wm_crsf_alternates_and_recovers_after_high_channels_expire();
+void test_wm_crsf_bridge_preserves_channels_without_high_output();
+void test_standard_crsf_sends_only_sixteen_channels();
 
 connectionState_e connectionState = disconnected;
 bool connectionHasModelMatch = false;
@@ -421,5 +425,9 @@ int main(int argc, char **argv)
     RUN_TEST(test_wm_rx_bridge_extended_channels_and_origins_expire);
     RUN_TEST(test_wm_rx_bridge_led_tracks_pairing_model_rc_and_priority);
     RUN_TEST(test_wm_rx_bridge_gpio_status_and_transitions);
+    RUN_TEST(test_wm_crsf_concatenates_available_frames);
+    RUN_TEST(test_wm_crsf_alternates_and_recovers_after_high_channels_expire);
+    RUN_TEST(test_wm_crsf_bridge_preserves_channels_without_high_output);
+    RUN_TEST(test_standard_crsf_sends_only_sixteen_channels);
     return UNITY_END();
 }

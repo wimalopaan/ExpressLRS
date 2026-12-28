@@ -12,11 +12,6 @@
 #include "deferred.h"
 #include "msptypes.h"
 
-extern commandParameter luaWebUpdate;
-#if defined(PLATFORM_ESP32)
-extern commandParameter luaBLEJoystick;
-#endif
-
 #define STR_LUA_ALLAUX         "AUX1;AUX2;AUX3;AUX4;AUX5;AUX6;AUX7;AUX8;AUX9;AUX10;AUX11;AUX12"
 #define STR_LUA_ALLAUX_UPDOWN  "AUX1" LUASYM_ARROW_UP ";AUX1" LUASYM_ARROW_DN ";AUX2" LUASYM_ARROW_UP ";AUX2" LUASYM_ARROW_DN \
                                ";AUX3" LUASYM_ARROW_UP ";AUX3" LUASYM_ARROW_DN ";AUX4" LUASYM_ARROW_UP ";AUX4" LUASYM_ARROW_DN \
@@ -198,6 +193,12 @@ static folderParameter luaWiFiFolder = {
     {"WiFi Connectivity", CRSF_FOLDER}
 };
 
+commandParameter luaWebUpdate = {
+    {"Enable WiFi", CRSF_COMMAND},
+    lcsIdle, // step
+    STR_EMPTYSPACE
+};
+
 static commandParameter luaRxWebUpdate = {
     {"Enable Rx WiFi", CRSF_COMMAND},
     lcsIdle, // step
@@ -217,6 +218,13 @@ static commandParameter luaVRxBackpackUpdate = {
 };
 //---------------------------- WiFi -----------------------------
 
+#if defined(PLATFORM_ESP32)
+static commandParameter luaBLEJoystick = {
+    {"BLE Joystick", CRSF_COMMAND},
+    lcsIdle, // step
+    STR_EMPTYSPACE
+};
+#endif
 
 //----------------------------VTX ADMINISTRATOR------------------
 static folderParameter luaVtxFolder = {
@@ -467,6 +475,66 @@ void TXModuleEndpoint::updateVtxAdminOpts()
   LUA_FIELD_VISIBLE(luaVtxPit, isVtxAdminEnabled && config.GetVtxPower() != 0);
   // Can't toggle a COMMAND type, the lua will not refresh commands
   //LUA_FIELD_VISIBLE(luaVtxSend, isVtxAdminEnabled);
+}
+
+static void setBleJoystickMode()
+{
+  setConnectionState(bleJoystick);
+}
+
+void TXModuleEndpoint::handleWifiBle(propertiesCommon *item, uint8_t arg)
+{
+  commandParameter *cmd = (commandParameter *)item;
+#if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
+  if ((void *)item == (void *)&luaWebUpdate && handleWmWifiBle(cmd, arg))
+    return;
+#endif
+  void (*setTargetState)();
+  connectionState_e targetState;
+  const char *textConfirm;
+  const char *textRunning;
+  if ((void *)item == (void *)&luaWebUpdate)
+  {
+    setTargetState = &setWifiUpdateMode;
+    textConfirm = "Enter WiFi Update?";
+    textRunning = "WiFi Running...";
+    targetState = wifiUpdate;
+  }
+  else
+  {
+    setTargetState = &setBleJoystickMode;
+    textConfirm = "Start BLE Joystick?";
+    textRunning = "Joystick Running...";
+    targetState = bleJoystick;
+  }
+
+  switch ((commandStep_e)arg)
+  {
+    case lcsClick:
+      if (connectionState == connected)
+      {
+        sendCommandResponse(cmd, lcsAskConfirm, textConfirm);
+        return;
+      }
+      // fallthrough (clicking while not connected goes right to exectute)
+
+    case lcsConfirmed:
+      sendCommandResponse(cmd, lcsExecuting, textRunning);
+      setTargetState();
+      break;
+
+    case lcsCancel:
+      sendCommandResponse(cmd, lcsIdle, STR_EMPTYSPACE);
+      if (connectionState == targetState)
+      {
+        scheduleRebootTime(400);
+      }
+      break;
+
+    default: // LUACMDSTEP_NONE on load, LUACMDSTEP_EXECUTING (our lua) or LUACMDSTEP_QUERY (Crossfire Config)
+      sendCommandResponse(cmd, cmd->step, cmd->info);
+      break;
+  }
 }
 
 void TXModuleEndpoint::handleSimpleSendCmd(propertiesCommon *item, uint8_t arg)

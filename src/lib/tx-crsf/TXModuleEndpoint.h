@@ -71,6 +71,7 @@ private:
     void refreshWmI2cStatus(uint8_t parameterId);
 #endif
     bool rejectUntrustedWifiWrite(const CRSFConnector *connector, const crsf_header_t *message);
+    bool handleWmWifiBle(commandParameter *cmd, uint8_t arg);
 #endif
     uint8_t luaWarningFlags = 0b00000000; //8 flag, 1 bit for each flag. set the bit to 1 to show specific warning. 3 MSB is for critical flag
 

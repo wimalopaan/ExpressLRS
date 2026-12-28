@@ -22,6 +22,7 @@ void wmRxParameterRegistrationKeepsOrderAndGating();
 void standardRxParametersKeepOriginalModes();
 void wmLegacyRxParametersKeepDisabledMode();
 void wmWebPreservesWifiSafetyAndPwmFeatures();
+void wmSerialReconfiguresOnlyPendingCrsfPortsInWifi();
 
 static void addressingAndOwnership()
 {
@@ -308,5 +309,6 @@ int main()
     RUN_TEST(standardRxParametersKeepOriginalModes);
     RUN_TEST(wmLegacyRxParametersKeepDisabledMode);
     RUN_TEST(wmWebPreservesWifiSafetyAndPwmFeatures);
+    RUN_TEST(wmSerialReconfiguresOnlyPendingCrsfPortsInWifi);
     return UNITY_END();
 }

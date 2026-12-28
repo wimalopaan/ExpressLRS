@@ -22,9 +22,13 @@ uint32_t ICACHE_RAM_ATTR lockBridge(bool inIsr)
 {
 #if defined(PLATFORM_ESP32)
     if (inIsr)
+    {
         portENTER_CRITICAL_ISR(&bridgeMux);
+    }
     else
+    {
         portENTER_CRITICAL(&bridgeMux);
+    }
     return 0;
 #else
     (void)inIsr;
@@ -37,9 +41,13 @@ void ICACHE_RAM_ATTR unlockBridge(bool inIsr, uint32_t saved)
 #if defined(PLATFORM_ESP32)
     (void)saved;
     if (inIsr)
+    {
         portEXIT_CRITICAL_ISR(&bridgeMux);
+    }
     else
+    {
         portEXIT_CRITICAL(&bridgeMux);
+    }
 #else
     (void)inIsr;
     xt_wsr_ps(saved);

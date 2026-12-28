@@ -3,6 +3,7 @@
 
 #include "CRSFParser.h"
 #include "CRSFRouter.h"
+#include "WmCrsfOutput.h"
 
 class SerialCRSF final : public SerialIO, public CRSFConnector {
 public:
@@ -24,14 +25,8 @@ public:
 private:
     const bool multiswitchInput;
     CRSFParser crsfParser;
+    WmCrsfOutput::Frames outputFrames;
 
     void processBytes(uint8_t *bytes, uint16_t size) override;
-
-#if defined(WMEXTENSION) && defined(WMCRSF_CHAN_EXT)
-#if !defined(WMCRSF_CH_OUT_CONCAT)
-    bool sendHighChannels = false;
-#else
-    void sendRCFrame_part(uint32_t *channelData, const bool isHigh);
-#endif
-#endif
+    void sendChannelFrame(uint32_t *channelData, bool high);
 };

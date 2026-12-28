@@ -12,6 +12,7 @@ connectionState_e connectionState = disconnected;
 bool InBindingMode;
 static const CRSFConnector *testSerialConnector;
 static bool armBeforeTransition;
+commandParameter luaWebUpdate = {{"Enable WiFi", CRSF_COMMAND}, lcsIdle, STR_EMPTYSPACE};
 
 bool CRSFHandset::isSerialConnector(const CRSFConnector *connector)
 {
@@ -49,6 +50,7 @@ public:
                                message->frame_size - CRSF_EXT_FRAME_SIZE(1));
     }
     bool rejectUntrustedWifiWrite(const CRSFConnector *connector, const crsf_header_t *message);
+    bool handleWmWifiBle(commandParameter *cmd, uint8_t arg);
     void handleWifiBle(propertiesCommon *item, uint8_t arg);
     void sendCommandResponse(commandParameter *cmd, commandStep_e step, const char *message)
     {
@@ -64,6 +66,33 @@ public:
 #define TXModuleEndpoint WmWifiFixture
 #include "../../lib/tx-crsf/TXModuleWifi.cpp"
 #undef TXModuleEndpoint
+
+void WmWifiFixture::handleWifiBle(propertiesCommon *item, uint8_t arg)
+{
+    auto *cmd = reinterpret_cast<commandParameter *>(item);
+    if (handleWmWifiBle(cmd, arg))
+        return;
+    switch (arg)
+    {
+        case lcsClick:
+            if (connectionState == connected)
+            {
+                sendCommandResponse(cmd, lcsAskConfirm, "Enter WiFi Update?");
+                return;
+            }
+            // fall through
+        case lcsConfirmed:
+            sendCommandResponse(cmd, lcsExecuting, "WiFi Running...");
+            setWifiUpdateMode();
+            break;
+        case lcsCancel:
+            sendCommandResponse(cmd, lcsIdle, STR_EMPTYSPACE);
+            break;
+        default:
+            sendCommandResponse(cmd, cmd->step, cmd->info);
+            break;
+    }
+}
 
 void WmWifiFixture::begin()
 {

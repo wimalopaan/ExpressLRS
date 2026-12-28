@@ -10,6 +10,10 @@ using WmTxBridge::InputArbiter;
 
 void analogArmingRequiresFreshSerialStatus();
 void analogArmingHandlesClockWrapAndStaleStatus();
+void wmTxLifecycleSelectsModeAndDevices();
+void wmTxLifecycleUpdatesArmingOnlyOnChanges();
+void wmTxLifecycleConfiguresOnlyBridgeSerial();
+void wmTxLifecycleStartsReadyInputOnce();
 
 void setUp() {}
 void tearDown() {}
@@ -190,6 +194,10 @@ int main()
     RUN_TEST(disconnectionsReleaseOnlyTheAffectedInput);
     RUN_TEST(analogArmingRequiresFreshSerialStatus);
     RUN_TEST(analogArmingHandlesClockWrapAndStaleStatus);
+    RUN_TEST(wmTxLifecycleSelectsModeAndDevices);
+    RUN_TEST(wmTxLifecycleUpdatesArmingOnlyOnChanges);
+    RUN_TEST(wmTxLifecycleConfiguresOnlyBridgeSerial);
+    RUN_TEST(wmTxLifecycleStartsReadyInputOnce);
     RUN_TEST(analogSerialChannelsDoNotBlockWirelessConfiguration);
     RUN_TEST(serialConfigurationDoesNotInterruptSelectedWirelessChannels);
     RUN_TEST(radioModeFollowsPinConfiguration);

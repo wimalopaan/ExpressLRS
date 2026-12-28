@@ -30,15 +30,9 @@
 #include "rx-serial/SerialGPS.h"
 #include "rx-serial/SecondarySerial.h"
 
-#if defined(WMEXTENSION) && defined(WMESCAPE32) && defined(PLATFORM_ESP32)
-# include "rx-serial/SerialESCape32.h"
-#endif
 #include "wm_rx_lifecycle.h"
 #include "wm_rx_output.h"
 #include "RxRadioMode.h"
-#if defined(WMEXTENSION) && defined(WMMULTISWITCH)
-#include "WmMultiSwitchDevice.h"
-#endif
 
 #include "devAnalogVbat.h"
 #include "devBaro.h"
@@ -76,6 +70,12 @@
 //
 // ARDUINO_CORE_INVERT_FIX PT1
 #define ARDUINO_CORE_INVERT_FIX
+
+#if defined(ARDUINO_CORE_INVERT_FIX)
+static constexpr bool rxInvertFix = true;
+#else
+static constexpr bool rxInvertFix = false;
+#endif
 
 #if defined(PLATFORM_ESP32) && defined(ARDUINO_CORE_INVERT_FIX)
 #include "driver/uart.h"
@@ -1398,18 +1398,8 @@ static void updatePwmSerialDefined()
 
 static void setupSerial()
 {
-#ifdef HAS_WM_MULTISWITCH
-    if (isMultiswitchUartMode())
-    {
-        serialBaud = firmwareOptions.uart_baud;
-#if defined(ARDUINO_CORE_INVERT_FIX)
-        uart_set_line_inverse(0, UART_SIGNAL_INV_DISABLE);
-#endif
-        Serial.begin(serialBaud, SERIAL_8N1, GPIO_PIN_RCSIGNAL_RX, GPIO_PIN_RCSIGNAL_TX, false);
-        serialIO = new SerialCRSF(Serial, Serial, true);
+    if (WmSerial::setupMultiswitch(serialIO, serialBaud, rxInvertFix))
         return;
-    }
-#endif
     updatePwmSerialDefined();
 
     bool sbusSerialOutput = false;
@@ -2204,23 +2194,7 @@ void loop()
     CheckConfigChangePending();
     executeDeferredFunction(micros());
 
-#if defined(WMEXTENSION) && defined(WMESCAPE32) && defined(PLATFORM_ESP32) && defined(WMESCAPE32_USE_SIMULTANEOUSLY)
-    if (connectionState == wifiUpdate && reconfigureSerials)
-    {
-        reconfigureSerials = false;
-        if (config.GetSerial1Protocol() == PROTOCOL_SERIAL1_CRSF)
-        {
-            config.SetSerial1Protocol(PROTOCOL_SERIAL1_ESCAPE32, false);
-        }
-#if defined(HAS_SERIAL3)
-        if (config.GetSerial2Protocol() == PROTOCOL_SERIAL1_CRSF)
-        {
-            config.SetSerial2Protocol(PROTOCOL_SERIAL1_ESCAPE32, false);
-        }
-#endif
-        devicesTriggerEvent(EVENT_RUNTIME_RECONFIGURE_SERIAL);
-    }
-#endif
+    WmSerial::reconfigureWifiSerials(config);
     
     if (connectionState > MODE_STATES)
     {

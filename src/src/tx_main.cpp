@@ -39,6 +39,7 @@ void sendMAVLinkTelemetryToBackpack(uint8_t *) {}
 #include "TXModuleEndpoint.h"
 #include "TXOTAConnector.h"
 #include "TXUSBConnector.h"
+#include "wm_tx_lifecycle.h"
 
 #if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
 #include "WmAnalogArming.h"
@@ -46,10 +47,6 @@ void sendMAVLinkTelemetryToBackpack(uint8_t *) {}
 
 #if defined(WMEXTENSION) && defined(WMESPNOW)
 #include "WmTxEspNow.h"
-#ifndef WMTX_ESPNOW_UART_BAUD
-#define WMTX_ESPNOW_UART_BAUD 400000
-#endif
-static_assert(WMTX_ESPNOW_UART_BAUD > 0, "Invalid TX ESP-NOW UART baud rate");
 #endif
 
 #if defined(PLATFORM_ESP8266)
@@ -168,21 +165,6 @@ device_affinity_t ui_devices[] = {
 #endif
   {&VTX_device, 0}
 };
-
-#if defined(WMEXTENSION) && defined(WMESPNOW)
-static device_affinity_t bridge_devices[] = {
-  {&TX_ESPNOW_device, 1},
-  {&LED_device, 0},
-  {&RGB_device, 0},
-  {&WIFI_device, 0},
-  {&Button_device, 0},
-};
-static device_affinity_t invalid_bridge_devices[] = {
-  {&WIFI_device, 0},
-};
-static bool standaloneBridge = false;
-#endif
-
 
 static bool diversityAntennaState = LOW;
 
@@ -1400,22 +1382,8 @@ static void setupSerial()
 #endif
   BackpackOrLogStrm = serialPort;
 
-#if defined(WMEXTENSION) && defined(WMESPNOW)
-  if (WmTxEspNow::bridgeMode())
-  {
-#if defined(PLATFORM_ESP32_C3) || defined(PLATFORM_ESP32_S3)
-    USBSerial.begin(WMTX_ESPNOW_UART_BAUD);
-    USBSerial.setTimeout(0);
-    TxUSB = &USBSerial;
-#else
-    BackpackOrLogStrm = new NullStream();
-    Serial.begin(WMTX_ESPNOW_UART_BAUD);
-    Serial.setTimeout(0);
-    TxUSB = &Serial;
-#endif
+  if (WmTxLifecycle::setupBridgeSerial(TxUSB, BackpackOrLogStrm))
     return;
-  }
-#endif
 
 // Setup TxUSB
 #if defined(PLATFORM_ESP32_S3)
@@ -1569,33 +1537,14 @@ static void checkSendLinkStatsToHandset(uint32_t now)
 
 void setup()
 {
-#if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
-  (void)WmAnalogArming::serialState();
-  (void)WmAnalogArming::wirelessState();
-#endif
+  WmTxLifecycle::initializeArming();
   if (setupHardwareFromOptions())
   {
-#if defined(WMEXTENSION) && defined(WMESPNOW)
-    const bool validRadioMode = WmTxEspNow::selectRadioMode();
-    standaloneBridge = !validRadioMode || WmTxEspNow::bridgeMode();
-#endif
-#if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
-#if defined(WMESPNOW)
-    if (!standaloneBridge)
-#endif
-      isArmed = true;
-#endif
+    const bool validRadioMode = WmTxLifecycle::selectMode();
     setupTarget();
-#if defined(WMEXTENSION) && defined(WMESPNOW)
-    if (standaloneBridge)
+    if (WmTxLifecycle::standalone())
     {
-      if (validRadioMode)
-        devicesRegister(bridge_devices, ARRAY_SIZE(bridge_devices));
-      else
-      {
-        ERRLN("Invalid TX ESP-NOW radio or analog pin configuration");
-        devicesRegister(invalid_bridge_devices, ARRAY_SIZE(invalid_bridge_devices));
-      }
+      WmTxLifecycle::registerStandaloneDevices(validRadioMode);
       devicesInit();
       setupBindingFromConfig();
       config.Load();
@@ -1603,7 +1552,6 @@ void setup()
       devicesStart();
       return;
     }
-#endif
     // Register the devices with the framework
     devicesRegister(ui_devices, ARRAY_SIZE(ui_devices));
     // Initialise the devices
@@ -1708,26 +1656,14 @@ void loop()
 {
   uint32_t now = millis();
 
-#if defined(WMEXTENSION) && defined(WMESPNOW)
-  if (standaloneBridge)
+  if (WmTxLifecycle::standalone())
   {
     devicesUpdate(now);
     checkRebootTime(now);
     executeDeferredFunction(micros());
     return;
   }
-#endif
-
-#if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
-  static bool notifiedArmed = false;
-  const bool analogArmed = WmAnalogArming::activeArmed(now);
-  isArmed = analogArmed;
-  if (notifiedArmed != analogArmed)
-  {
-    notifiedArmed = analogArmed;
-    devicesTriggerEvent(EVENT_ARM_FLAG_CHANGED);
-  }
-#endif
+  WmTxLifecycle::updateArming(now);
 
   HandleUARTout(); // Only used for non-CRSF output
 
@@ -1746,17 +1682,8 @@ void loop()
   // Update UI devices
   devicesUpdate(now);
 
-#if defined(WMEXTENSION) && defined(WMESPNOW) && defined(WMRXTX_ANALOG)
-  static bool selectedInputStarted = false;
-  const auto source = WmTxEspNow::startup.source.load();
-  if (!selectedInputStarted && connectionState < wifiUpdate &&
-      ((source == WmTxBridge::StartupSource::Wireless && WmTxEspNow::wirelessRcMicros.load()) ||
-       (source == WmTxBridge::StartupSource::Analog && WmTxEspNow::analogReady.load())))
-  {
-    selectedInputStarted = true;
+  if (WmTxLifecycle::takeReadyInput())
     UARTconnected();
-  }
-#endif
 
   // Not a device because it must be run on the loop core
   checkBackpackUpdate();

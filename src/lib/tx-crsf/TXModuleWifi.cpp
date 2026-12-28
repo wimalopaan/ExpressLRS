@@ -7,21 +7,9 @@
 #include "WmAnalogWifi.h"
 #endif
 
-commandParameter luaWebUpdate = {
-    {"Enable WiFi", CRSF_COMMAND},
-    lcsIdle,
-    STR_EMPTYSPACE
-};
-
-#if defined(PLATFORM_ESP32)
-commandParameter luaBLEJoystick = {
-    {"BLE Joystick", CRSF_COMMAND},
-    lcsIdle,
-    STR_EMPTYSPACE
-};
-#endif
-
 #if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
+extern commandParameter luaWebUpdate;
+
 bool setWifiUpdateModeFromCrsf()
 {
   if (!WmAnalogWifi::canStart(millis()))
@@ -51,85 +39,31 @@ bool TXModuleEndpoint::rejectUntrustedWifiWrite(const CRSFConnector *connector, 
   sendCommandResponseTo(ext->orig_addr, &luaWebUpdate, lcsIdle, "Active CRSF input only");
   return true;
 }
-#endif
-
-static void setBleJoystickMode()
+bool TXModuleEndpoint::handleWmWifiBle(commandParameter *cmd, uint8_t arg)
 {
-  setConnectionState(bleJoystick);
-}
-
-void TXModuleEndpoint::handleWifiBle(propertiesCommon *item, uint8_t arg)
-{
-  commandParameter *cmd = (commandParameter *)item;
-  void (*setTargetState)();
-  connectionState_e targetState;
-  const char *textConfirm;
-  const char *textRunning;
-  if ((void *)item == (void *)&luaWebUpdate)
+  if (!WmAnalogWifi::requiresCrsfAuthorization())
+    return false;
+  if (((commandStep_e)arg == lcsClick || (commandStep_e)arg == lcsConfirmed) &&
+      WmAnalogArming::activeArmed(millis()))
   {
-#if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
-    const bool requireCrsfAuthorization = WmAnalogWifi::requiresCrsfAuthorization();
-    if (requireCrsfAuthorization &&
-        ((commandStep_e)arg == lcsClick || (commandStep_e)arg == lcsConfirmed) &&
-        WmAnalogArming::activeArmed(millis()))
+    sendCommandResponse(cmd, lcsIdle, "Disarm active CRSF input");
+    return true;
+  }
+  if ((commandStep_e)arg == lcsClick)
+  {
+    sendCommandResponse(cmd, lcsAskConfirm, "Enter WiFi Update?");
+    return true;
+  }
+  if ((commandStep_e)arg == lcsConfirmed)
+  {
+    if (cmd->step == lcsAskConfirm)
     {
-      sendCommandResponse(cmd, lcsIdle, "Disarm active CRSF input");
-      return;
+      sendCommandResponse(cmd, lcsExecuting, "WiFi Running...");
+      if (!setWifiUpdateModeFromCrsf())
+        sendCommandResponse(cmd, lcsIdle, "Disarm active CRSF input");
     }
-    if (requireCrsfAuthorization && (commandStep_e)arg == lcsClick)
-    {
-      sendCommandResponse(cmd, lcsAskConfirm, "Enter WiFi Update?");
-      return;
-    }
-    if (requireCrsfAuthorization && (commandStep_e)arg == lcsConfirmed && cmd->step != lcsAskConfirm)
-      return;
-#endif
-    setTargetState = &setWifiUpdateMode;
-    textConfirm = "Enter WiFi Update?";
-    textRunning = "WiFi Running...";
-    targetState = wifiUpdate;
+    return true;
   }
-  else
-  {
-    setTargetState = &setBleJoystickMode;
-    textConfirm = "Start BLE Joystick?";
-    textRunning = "Joystick Running...";
-    targetState = bleJoystick;
-  }
-
-  switch ((commandStep_e)arg)
-  {
-    case lcsClick:
-      if (connectionState == connected)
-      {
-        sendCommandResponse(cmd, lcsAskConfirm, textConfirm);
-        return;
-      }
-      // fallthrough (clicking while not connected goes right to execute)
-
-    case lcsConfirmed:
-      sendCommandResponse(cmd, lcsExecuting, textRunning);
-#if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
-      if ((void *)item == (void *)&luaWebUpdate && WmAnalogWifi::requiresCrsfAuthorization())
-      {
-        if (!setWifiUpdateModeFromCrsf())
-          sendCommandResponse(cmd, lcsIdle, "Disarm active CRSF input");
-        return;
-      }
-#endif
-      setTargetState();
-      break;
-
-    case lcsCancel:
-      sendCommandResponse(cmd, lcsIdle, STR_EMPTYSPACE);
-      if (connectionState == targetState)
-      {
-        scheduleRebootTime(400);
-      }
-      break;
-
-    default:
-      sendCommandResponse(cmd, cmd->step, cmd->info);
-      break;
-  }
+  return false;
 }
+#endif

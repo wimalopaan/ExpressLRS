@@ -22,6 +22,28 @@ SerialIO *createSumd(Stream &output, Stream &input)
 }
 }
 
+#if defined(TARGET_RX) && defined(WMEXTENSION) && defined(WMMULTISWITCH) && defined(PLATFORM_ESP32)
+#include "SerialCRSF.h"
+#include "RxRadioMode.h"
+#include "options.h"
+#include <driver/uart.h>
+
+namespace WmSerial
+{
+bool setupMultiswitch(SerialIO *&serial, uint32_t &baud, bool invertFix)
+{
+    if (!isMultiswitchUartMode())
+        return false;
+    baud = firmwareOptions.uart_baud;
+    if (invertFix)
+        uart_set_line_inverse(0, UART_SIGNAL_INV_DISABLE);
+    Serial.begin(baud, SERIAL_8N1, GPIO_PIN_RCSIGNAL_RX, GPIO_PIN_RCSIGNAL_TX, false);
+    serial = new SerialCRSF(Serial, Serial, true);
+    return true;
+}
+}
+#endif
+
 #if defined(WMEXTENSION) && defined(WMESCAPE32) && defined(PLATFORM_ESP32)
 #include "SerialESCape32.h"
 #include "logging.h"
