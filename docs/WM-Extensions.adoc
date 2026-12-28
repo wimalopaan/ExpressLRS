@@ -351,6 +351,8 @@ entry is routed by its own address.
 `WMRGBLED_SWITCH` controls eight groups of eight LED entries on
 `248`–`255`. `SET`, `SET4`, and `SET4M` turn LEDs on or off; `SETRGB` sets
 their color. The first status LED still shows receiver status.
+**Multiswitch → RGB LEDs** in the receiver's Lua menu shows the reserved
+addresses even without local Multiswitch outputs.
 With this option disabled, only normal status indication remains.
 
 Without `WMMULTISWITCH`, the **On/Off** PWM mode can still use classic CRSF
@@ -414,6 +416,8 @@ installations, use the combined ELRS build above if preferred.
   (`240`–`247`) as 64 switch bits in frame `0x05`. `SET64` uses address `240`
   and selects the group separately (index `0`–`7`). With the option disabled,
   the eight switch bytes are zero; channel transmission is unchanged.
+  When enabled, **Multiswitch → SUMD V3** in the receiver's Lua menu
+  shows the reserved addresses even without local Multiswitch outputs.
 - In extended builds with SBUS on ESP32, the primary port uses CH1–16
   and **Serial2** (UART1) uses CH17–32.
 - PWM mapping offers the extra input channel numbers. Select an RF or

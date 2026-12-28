@@ -365,6 +365,8 @@ jeder Eintrag anhand seiner eigenen Adresse zugeordnet.
 `WMRGBLED_SWITCH` steuert auf `248`–`255` acht Gruppen mit je acht
 LED-Einträgen. `SET`, `SET4` und `SET4M` schalten die LEDs; `SETRGB` setzt
 ihre Farbe. Die erste Status-LED bleibt der Statusanzeige vorbehalten.
+**Multiswitch → RGB LEDs** im RX-Lua-Menü zeigt die reservierten Adressen
+auch ohne lokale Multiswitch-Ausgänge an.
 Ohne diese Option bleibt nur die normale Statusanzeige.
 
 Ohne `WMMULTISWITCH` kann der PWM-Modus `On/Off` weiterhin die klassischen
@@ -434,6 +436,8 @@ oben beschriebene gemeinsame ELRS-Build verwenden.
   (`240`–`247`) als 64 Schaltbits im Frame `0x05` aus. `SET64` adressiert
   `240` und wählt die Gruppe separat (Index `0`–`7`). Ohne die Option
   bleiben die acht Schalterbytes null; die Kanalübertragung ändert sich nicht.
+  Mit der Option zeigt **Multiswitch → SUMD V3** im RX-Lua-Menü die
+  reservierten Adressen an, auch ohne lokale Multiswitch-Ausgänge.
 - Bei SBUS auf ESP32 verwendet im erweiterten Build
   der Hauptport CH1–16 und **Serial2** (UART1) CH17–32.
 - Für PWM stehen die zusätzlichen Eingangsnummern zur Verfügung. Es muss

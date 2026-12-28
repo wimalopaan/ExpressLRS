@@ -3,6 +3,8 @@
 #include "common.h"
 #include "WmPwmConfig.h"
 
+struct folderParameter;
+
 #ifdef HAS_WM_MULTISWITCH
 #define WM_RX_PWM_MODE_SUFFIX ";;MultiSwitch;Switch Status"
 #else
@@ -27,6 +29,10 @@ constexpr uint8_t InputChannels = CRSF_NUM_CHANNELS;
 constexpr const char *DisabledOption = ";Disabled";
 #else
 constexpr const char *DisabledOption = ";";
+#endif
+
+#if defined(WMEXTENSION) && (defined(HAS_WM_MULTISWITCH) || defined(WMSUMDV3_SWITCH) || defined(WMRGBLED_SWITCH))
+extern folderParameter multiswitch;
 #endif
 
 #ifdef HAS_WM_MULTISWITCH

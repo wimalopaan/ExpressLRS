@@ -30,14 +30,34 @@ void appendOutputModes(char *modes, uint8_t output)
 #if !defined(UNIT_TEST)
 #include "RXEndpoint.h"
 
+#if defined(WMEXTENSION) && (defined(HAS_WM_MULTISWITCH) || defined(WMSUMDV3_SWITCH) || defined(WMRGBLED_SWITCH))
+folderParameter WmRxParameters::multiswitch{{"Multiswitch", CRSF_FOLDER}};
+#endif
+
 void RXEndpoint::registerWmParameters()
 {
 #if defined(WMEXTENSION) && defined(WMESPNOW)
     registerEspNowParameters();
 #endif
+#if defined(WMEXTENSION) && (defined(HAS_WM_MULTISWITCH) || defined(WMSUMDV3_SWITCH) || defined(WMRGBLED_SWITCH))
+    auto &multiswitch = WmRxParameters::multiswitch;
+#if !defined(WMSUMDV3_SWITCH) && !defined(WMRGBLED_SWITCH)
+    if (!OPT_HAS_SERVO_OUTPUT)
+        return;
+#endif
+    registerParameter(&multiswitch);
+#if defined(WMSUMDV3_SWITCH)
+    static stringParameter sumdSwitches{{"SUMD V3", CRSF_INFO}, "240-247 (8x8)"};
+    registerParameter(&sumdSwitches, nullptr, multiswitch.common.id);
+#endif
+#if defined(WMRGBLED_SWITCH)
+    static stringParameter rgbSwitches{{"RGB LEDs", CRSF_INFO}, "248-255 (8x8)"};
+    registerParameter(&rgbSwitches, nullptr, multiswitch.common.id);
+#endif
 #ifdef HAS_WM_MULTISWITCH
     if (OPT_HAS_SERVO_OUTPUT)
         registerMultiswitchParameters();
+#endif
 #endif
 }
 

@@ -1,6 +1,7 @@
 #if defined(WMEXTENSION) && defined(WMMULTISWITCH) && defined(TARGET_RX) && defined(PLATFORM_ESP32) && !defined(UNIT_TEST)
 #include "RXEndpoint.h"
 #include "WmMultiSwitchDevice.h"
+#include "WmRxParameters.h"
 
 #include <algorithm>
 #include <cstring>
@@ -8,7 +9,7 @@
 namespace
 {
 using WmMultiSwitch::Settings;
-folderParameter root{{"Multiswitch", CRSF_FOLDER}};
+using WmRxParameters::multiswitch;
 folderParameter output{{"Outputs", CRSF_FOLDER}};
 folderParameter group{{"Virtual Groups", CRSF_FOLDER}};
 folderParameter pattern{{"Patterns", CRSF_FOLDER}};
@@ -52,10 +53,10 @@ struct Choice
     {folder, {{name, CRSF_TEXT_SELECTION}, 0, options, ""}, [](Settings &s) -> uint8_t & { return s.member; }}
 
 Number numbers[] = {
-    FIELD(root, "Switch Address", 0, 255, "", physical),
-    FIELD(root, "Virtual Address", 0, 255, "", virtualAddress),
-    FIELD(root, "Master Address", 0, 255, "", master),
-    FIELD(root, "Failsafe Bits", 0, 255, "", failsafeMask),
+    FIELD(multiswitch, "Switch Address", 0, 255, "", physical),
+    FIELD(multiswitch, "Virtual Address", 0, 255, "", virtualAddress),
+    FIELD(multiswitch, "Master Address", 0, 255, "", master),
+    FIELD(multiswitch, "Failsafe Bits", 0, 255, "", failsafeMask),
     FIELD(output, "On Duty", 0, 100, "%", output[selected(outputIndex)].duty),
     FIELD(output, "Flash On", 1, 255, "x50ms", output[selected(outputIndex)].onTime),
     FIELD(output, "Flash Pause", 1, 255, "x50ms", output[selected(outputIndex)].offTime),
@@ -74,11 +75,11 @@ Number numbers[] = {
 };
 
 Choice choices[] = {
-    CHOICE(root, "Virtual Groups", "Off;On", virtuals),
-    CHOICE(root, "Global Dimming", "Off;On", dim),
-    CHOICE(root, "Publish State", "Off;On", publish),
-    CHOICE(root, "Status Telemetry", "Off;On", status),
-    CHOICE(root, "Failsafe", "Hold;All Off;Bits", failsafe),
+    CHOICE(multiswitch, "Virtual Groups", "Off;On", virtuals),
+    CHOICE(multiswitch, "Global Dimming", "Off;On", dim),
+    CHOICE(multiswitch, "Publish State", "Off;On", publish),
+    CHOICE(multiswitch, "Status Telemetry", "Off;On", status),
+    CHOICE(multiswitch, "Failsafe", "Hold;All Off;Bits", failsafe),
     CHOICE(output, "PWM", "Off;Local;Remote;Global x Local", output[selected(outputIndex)].pwm),
     CHOICE(output, "Effect", "None;Interval;Morse", output[selected(outputIndex)].effect),
     CHOICE(output, "Follow Master", "Off;On", output[selected(outputIndex)].follow),
@@ -103,11 +104,10 @@ void refresh()
 
 void RXEndpoint::registerMultiswitchParameters()
 {
-    registerParameter(&root);
-    registerParameter(&output, nullptr, root.common.id);
-    registerParameter(&group, nullptr, root.common.id);
-    registerParameter(&pattern, nullptr, root.common.id);
-    registerParameter(&morse, nullptr, root.common.id);
+    registerParameter(&output, nullptr, multiswitch.common.id);
+    registerParameter(&group, nullptr, multiswitch.common.id);
+    registerParameter(&pattern, nullptr, multiswitch.common.id);
+    registerParameter(&morse, nullptr, multiswitch.common.id);
 
     const auto select = [](propertiesCommon *item, uint8_t arg) {
         reinterpret_cast<int8Parameter *>(item)->properties.u.value = arg;
@@ -176,7 +176,7 @@ void RXEndpoint::registerMultiswitchParameters()
         }
         else if (arg != lcsQuery)
             sendCommandResponse(&reset, lcsIdle, "");
-    }, root.common.id);
+    }, multiswitch.common.id);
     refresh();
 }
 #endif
