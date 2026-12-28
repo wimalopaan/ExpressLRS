@@ -33,8 +33,15 @@ link:WM-Features.adoc[WM version and feature mask] (German).
 | `WMESPNOW_SLAVE` | Off | Slave-capable receiver build; requires `WMESPNOW`. With `WMMULTISWITCH`, hardware without an external RF configuration can also use direct CRSF UART.
 | `WMESPNOW_BRIDGE` | Off | With `WMESPNOW`: USB/ESP-NOW control bridge on a TX target without RF pins.
 | `WMESPNOW_TELEMETRY_BROADCAST` | Off | The master also forwards ordinary CRSF telemetry to the slaves.
+| `WMESPNOW_CHANNEL=<1–13>` | `1` | Sets the receiver master/slave Wi-Fi channel default.
+| `WMESPNOW_TX_DBM=<2–20>` | `10` | Sets the receiver Wi-Fi transmit power limit default.
+| `WMTX_ESPNOW_CHANNEL=<1–13>` | `1` | Sets the TX master channel and the USB bridge's initial scan channel.
+| `WMTX_ESPNOW_TX_DBM=<2–20>` | `10` | Sets the TX master and USB bridge Wi-Fi transmit power limit default.
+| `WMTX_ESPNOW_UART_BAUD=<baud>` | `400000` | Sets the USB bridge UART baud rate.
 | `WMRELAY` | Off | TX-side CRSF address translation for a separately wired ELRS repeater.
 | `WMRXTX_ANALOG` | Off | Receiver hardware running TX firmware: local inputs, calibration, and an optional voltage gauge.
+| `WMI2C_ADS1015` | Off | Enables ADS1015 ADC inputs for `WMRXTX_ANALOG` RX-as-TX builds.
+| `WMI2C_PCAL8` | Off | Enables PCAL6408A/9554B/9554C/9538A switch inputs for `WMRXTX_ANALOG` RX-as-TX builds.
 |===
 
 `WMIOTLC59108` is a commented-out placeholder in the build configuration.
@@ -467,3 +474,12 @@ and drive a PWM voltage gauge via `gauge_pwm`. In the **Analog Inputs /
 Gauge** Lua folder, configure the dead zone, filter, and gauge, then select
 **Start calibration**. Move the inputs over their full range during
 calibration so the endpoints can be saved.
+
+For I2C controls, enable `WMI2C_ADS1015` for ADS1015 analog inputs or
+`WMI2C_PCAL8` for PCAL switch inputs in addition to `WMRXTX_ANALOG`.
+Configure `i2c_sda` and `i2c_scl` on free pins and use a dedicated 3.3 V
+bus. `i2c_analog` entries have the form
+`[7-bit ADS address, ADC input, safe CRSF value]`; `i2c_switch` entries have
+the form `[7-bit PCAL address, pin, MultiSwitch group, slot, position]`.
+The safe CRSF value is normally in the 172–1811 range. Position codes are
+`0` for center, `1` for GND, and `2` for 3.3 V.

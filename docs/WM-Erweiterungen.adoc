@@ -34,8 +34,15 @@ link:WM-Features.adoc[WM-Version und Featuremaske] beschrieben.
 | `WMESPNOW_SLAVE` | Aus | Slave-fähiger Empfänger-Build; benötigt `WMESPNOW`. Zusammen mit `WMMULTISWITCH` ist auf HF-freier Hardware auch direktes CRSF-UART wählbar.
 | `WMESPNOW_BRIDGE` | Aus | Mit `WMESPNOW`: USB/ESP-NOW-Control-Bridge auf einem TX-Target ohne HF-Pins.
 | `WMESPNOW_TELEMETRY_BROADCAST` | Aus | Master leitet zusätzlich gewöhnliche CRSF-Telemetrie an Slaves weiter.
+| `WMESPNOW_CHANNEL=<1–13>` | `1` | Setzt den Standard-WLAN-Kanal für RX-Master und Slaves.
+| `WMESPNOW_TX_DBM=<2–20>` | `10` | Setzt die voreingestellte WLAN-Sendeleistungsgrenze des Empfängers.
+| `WMTX_ESPNOW_CHANNEL=<1–13>` | `1` | Setzt den TX-Master-Kanal und den initialen Suchkanal der USB-Bridge.
+| `WMTX_ESPNOW_TX_DBM=<2–20>` | `10` | Setzt die voreingestellte WLAN-Sendeleistungsgrenze für TX-Master und USB-Bridge.
+| `WMTX_ESPNOW_UART_BAUD=<Baud>` | `400000` | Setzt die UART-Baudrate der USB-Bridge.
 | `WMRELAY` | Aus | CRSF-Adressumsetzung für einen separat verdrahteten ELRS-Repeater auf der TX-Seite.
 | `WMRXTX_ANALOG` | Aus | RX-Hardware mit TX-Firmware: lokale Eingänge, Kalibrierung und optionale Spannungsanzeige.
+| `WMI2C_ADS1015` | Aus | Aktiviert ADS1015-ADC-Eingänge für RX-as-TX-Builds mit `WMRXTX_ANALOG`.
+| `WMI2C_PCAL8` | Aus | Aktiviert PCAL6408A/9554B/9554C/9538A-Schalteingänge für RX-as-TX-Builds mit `WMRXTX_ANALOG`.
 |===
 
 `WMIOTLC59108` steht noch als auskommentierter Platzhalter in der Build-Datei.
@@ -491,3 +498,13 @@ PWM-Spannungsanzeige über `gauge_pwm` betreiben. Im Lua-Ordner **Analog Inputs 
 Gauge** stellt man Totzone, Filter und Anzeige ein und startet **Start
 calibration**. Während der Kalibrierung die Eingänge über ihren vollen
 Arbeitsbereich bewegen, damit die Endwerte gespeichert werden können.
+
+Für I2C-Steuereingänge zusätzlich zu `WMRXTX_ANALOG` mit
+`WMI2C_ADS1015` ADS1015-Analogeingänge oder mit `WMI2C_PCAL8`
+PCAL-Schalteingänge aktivieren. `i2c_sda` und `i2c_scl` auf freien Pins
+setzen und einen eigenen 3,3-V-Bus verwenden. Ein `i2c_analog`-Eintrag hat
+die Form `[7-Bit-ADS-Adresse, ADC-Eingang, sicherer CRSF-Wert]`; ein
+`i2c_switch`-Eintrag hat die Form
+`[7-Bit-PCAL-Adresse, Pin, MultiSwitch-Gruppe, Slot, Position]`. Der sichere
+CRSF-Wert liegt üblicherweise im Bereich 172–1811. Die Positionscodes sind
+`0` für Mitte, `1` für GND und `2` für 3,3 V.
