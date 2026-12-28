@@ -70,8 +70,16 @@
 #define WS2812_BOOT_LEDS_COUNT hardware_int(HARDWARE_ledidx_rgb_boot_count)
 
 // Unsupported TX features for an 8285 TX
+#if defined(WMI2C_ADS1015) || defined(WMI2C_PCAL8)
+// UART0 is not available for I2C on this target.
+#define WM_I2C_ESP8285_PIN(name) (hardware_pin(name) == 1 || hardware_pin(name) == 3 || \
+    hardware_pin(name) == GPIO_PIN_RCSIGNAL_RX || hardware_pin(name) == GPIO_PIN_RCSIGNAL_TX ? UNDEF_PIN : hardware_pin(name))
+#define GPIO_PIN_SCL WM_I2C_ESP8285_PIN(HARDWARE_i2c_scl)
+#define GPIO_PIN_SDA WM_I2C_ESP8285_PIN(HARDWARE_i2c_sda)
+#else
 #define GPIO_PIN_SCL UNDEF_PIN
 #define GPIO_PIN_SDA UNDEF_PIN
+#endif
 
 #define OPT_HAS_THERMAL false
 #define GPIO_PIN_FAN_EN UNDEF_PIN

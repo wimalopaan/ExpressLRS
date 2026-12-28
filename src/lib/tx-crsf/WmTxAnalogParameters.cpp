@@ -3,6 +3,10 @@
 
 #include "TXModuleEndpoint.h"
 #include "WmAnalog.h"
+#ifdef HAS_WM_I2C_INPUTS
+#include <stdio.h>
+#include "WmI2cInputs.h"
+#endif
 #if defined(WMESPNOW)
 #include "WmTxEspNow.h"
 #endif
@@ -40,6 +44,49 @@ static int8Parameter luaGaugeScale = {
     30, 1, 250,
     STR_EMPTYSPACE
 };
+
+#ifdef HAS_WM_I2C_INPUTS
+namespace
+{
+folderParameter luaI2cFolder = {{"I2C Status", CRSF_FOLDER}};
+struct I2cStatusRow
+{
+    char name[16];
+    stringParameter parameter;
+};
+I2cStatusRow i2cStatusRows[WmI2cInputs::maxReportedDevices];
+uint8_t i2cStatusCount;
+
+const char *i2cStatusText(WmI2cInputs::DeviceState state)
+{
+    using WmI2cInputs::DeviceState;
+    switch (state)
+    {
+    case DeviceState::Checking: return "Checking";
+    case DeviceState::Online: return "OK";
+    case DeviceState::NoResponse: return "No response";
+    case DeviceState::Lost: return "Lost";
+    case DeviceState::Inactive: return "Local inputs inactive";
+    case DeviceState::NoBus: return "No I2C bus";
+    }
+    return "";
+}
+}
+
+void TXModuleEndpoint::refreshWmI2cStatus(uint8_t parameterId)
+{
+    for (uint8_t i = 0; i < i2cStatusCount; ++i)
+    {
+        auto &parameter = i2cStatusRows[i].parameter;
+        if (parameter.common.id != parameterId)
+            continue;
+        WmI2cInputs::DeviceStatus device;
+        if (WmI2cInputs::deviceStatus(i, device))
+            parameter.value = i2cStatusText(device.state);
+        break;
+    }
+}
+#endif
 
 void TXModuleEndpoint::registerWmAnalogParameters()
 {
@@ -100,5 +147,23 @@ void TXModuleEndpoint::registerWmAnalogParameters()
         luaGaugeScale.properties.u.value = arg;
         setGaugeScale(arg * 4);
     }, luaAnalogFolder.common.id);
+#ifdef HAS_WM_I2C_INPUTS
+    WmI2cInputs::DeviceStatus device;
+    i2cStatusCount = 0;
+    if (WmI2cInputs::deviceStatus(0, device))
+    {
+        registerParameter(&luaI2cFolder, nullptr, luaAnalogFolder.common.id);
+        do {
+            auto &row = i2cStatusRows[i2cStatusCount];
+            snprintf(row.name, sizeof(row.name), "%s 0x%02X",
+                     device.type == WmI2cInputs::DeviceType::Ads1015 ? "ADS1015" : "PCAL",
+                     unsigned(device.address));
+            row.parameter = {{row.name, CRSF_INFO}, i2cStatusText(device.state)};
+            registerParameter(&row.parameter, nullptr, luaI2cFolder.common.id);
+            ++i2cStatusCount;
+        } while (i2cStatusCount < WmI2cInputs::maxReportedDevices &&
+                 WmI2cInputs::deviceStatus(i2cStatusCount, device));
+    }
+#endif
 }
 #endif

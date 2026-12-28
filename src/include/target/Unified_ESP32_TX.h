@@ -87,8 +87,13 @@
 
 #if defined(PLATFORM_ESP32_C3)
 // No I2C for gyro, thermal or screen
+#if defined(WMI2C_ADS1015) || defined(WMI2C_PCAL8)
+#define GPIO_PIN_SCL hardware_pin(HARDWARE_i2c_scl)
+#define GPIO_PIN_SDA hardware_pin(HARDWARE_i2c_sda)
+#else
 #define GPIO_PIN_SCL UNDEF_PIN
 #define GPIO_PIN_SDA UNDEF_PIN
+#endif
 #define OPT_HAS_SCREEN false
 #define OPT_HAS_GSENSOR false
 #define OPT_HAS_THERMAL false

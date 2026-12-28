@@ -587,7 +587,13 @@ void wmTxRelayMapsCopiesAndPreservesCrc();
 void wmTxChannelsPreserveArmingOverridesAndAnalogOwnership();
 void wmTxCalibrationKeepsBlobAndDirtyGating();
 void wmTxAnalogPreservesSamplingAndCalibration();
+void wmTxI2cAnalogReservesChannelAndUsesFallback();
+void wmTxI2cSwitchDebouncesAndPreservesThreePositions();
+void wmTxI2cSwitchEncodesSet4AndSet4m();
+void wmTxI2cHealthTracksReadsAndRecovery();
+void wmTxI2cSwitchAcceptsPcal8AddressRanges();
 void wmTxAnalogMenuKeepsOrderAndCallbacks();
+void wmTxI2cStatusMenuReportsConfiguredDevices();
 void wmTxChannelsWithoutAnalogKeepAllChannels();
 void wmWifiCommandRequiresTrustedFreshDisarmAndConfirmation();
 #if defined(WMESPNOW)
@@ -629,7 +635,13 @@ int main()
     RUN_TEST(wmTxChannelsPreserveArmingOverridesAndAnalogOwnership);
     RUN_TEST(wmTxCalibrationKeepsBlobAndDirtyGating);
     RUN_TEST(wmTxAnalogPreservesSamplingAndCalibration);
+    RUN_TEST(wmTxI2cAnalogReservesChannelAndUsesFallback);
+    RUN_TEST(wmTxI2cSwitchDebouncesAndPreservesThreePositions);
+    RUN_TEST(wmTxI2cSwitchEncodesSet4AndSet4m);
+    RUN_TEST(wmTxI2cHealthTracksReadsAndRecovery);
+    RUN_TEST(wmTxI2cSwitchAcceptsPcal8AddressRanges);
     RUN_TEST(wmTxAnalogMenuKeepsOrderAndCallbacks);
+    RUN_TEST(wmTxI2cStatusMenuReportsConfiguredDevices);
     RUN_TEST(wmTxChannelsWithoutAnalogKeepAllChannels);
     RUN_TEST(wmWifiCommandRequiresTrustedFreshDisarmAndConfirmation);
 #if defined(WMESPNOW)

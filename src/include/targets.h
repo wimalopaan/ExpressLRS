@@ -15,6 +15,12 @@
 #if defined(WMRXTX_ANALOG) && defined(WMRELAY)
 #error "WMRXTX_ANALOG and WMRELAY can not be combined"
 #endif
+#if defined(WMI2C_ADS1015) || defined(WMI2C_PCAL8)
+#if !defined(TARGET_TX) || !defined(WMEXTENSION) || !defined(WMRXTX_ANALOG)
+#error "WM I2C inputs require TARGET_TX, WMEXTENSION and WMRXTX_ANALOG"
+#endif
+#define HAS_WM_I2C_INPUTS
+#endif
 
 /// General Features ///
 #define LED_MAX_BRIGHTNESS 50 //0..255 for max led brightness

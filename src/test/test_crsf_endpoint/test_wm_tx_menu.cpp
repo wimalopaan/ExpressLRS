@@ -1,9 +1,11 @@
 #define TARGET_TX 1
 #define WMEXTENSION 1
 #define WMRXTX_ANALOG 1
+#define WMI2C_PCAL8 1
 
 #include "unity.h"
 #include "CRSFParameters.h"
+#include "../../lib/ADC/WmI2cInputs.h"
 #include <vector>
 #if defined(WMESPNOW)
 #include "WmTxEspNow.h"
@@ -20,6 +22,16 @@ static void menuSetFilter(uint16_t v) { filter = v; }
 static void menuSetGaugeMin(uint16_t v) { gaugeMin = v; }
 static void menuSetGaugeMax(uint16_t v) { gaugeMax = v; }
 static void menuSetGaugeScale(uint16_t v) { gaugeScale = v; }
+
+static std::vector<WmI2cInputs::DeviceStatus> devices;
+
+bool WmI2cInputs::deviceStatus(uint8_t index, DeviceStatus &status)
+{
+    if (index >= devices.size())
+        return false;
+    status = devices[index];
+    return true;
+}
 
 class WmMenuFixture
 {
@@ -40,6 +52,7 @@ public:
     }
     void sendCommandResponse(commandParameter *, commandStep_e step, const char *) { response = step; }
     void registerWmAnalogParameters();
+    void refreshWmI2cStatus(uint8_t parameterId);
 };
 
 #define TX_MODULE_ENDPOINT_H
@@ -55,6 +68,7 @@ public:
 
 void wmTxAnalogMenuKeepsOrderAndCallbacks()
 {
+    devices.clear();
     WmMenuFixture endpoint;
     endpoint.registerWmAnalogParameters();
     const char *names[] = {"Analog Inputs / Gauge", "Start calibration", "Analog Deadband",
@@ -96,4 +110,41 @@ void wmTxAnalogMenuKeepsOrderAndCallbacks()
     TEST_ASSERT_EQUAL_UINT16(700, gaugeMin);
     TEST_ASSERT_EQUAL_UINT16(700, gaugeMax);
     TEST_ASSERT_EQUAL_UINT16(28, gaugeScale);
+}
+
+void wmTxI2cStatusMenuReportsConfiguredDevices()
+{
+    using namespace WmI2cInputs;
+    devices = {{DeviceType::Ads1015, 0x48, DeviceState::Checking},
+               {DeviceType::Pcal8, 0x20, DeviceState::NoResponse}};
+    WmMenuFixture endpoint;
+    endpoint.registerWmAnalogParameters();
+    TEST_ASSERT_EQUAL_UINT(10, endpoint.entries.size());
+    auto &folder = endpoint.entries[7];
+    auto &ads = endpoint.entries[8];
+    auto &pcal = endpoint.entries[9];
+    TEST_ASSERT_EQUAL_STRING("I2C Status", folder.item->name);
+    TEST_ASSERT_EQUAL_UINT8(endpoint.entries[0].item->id, folder.parent);
+    TEST_ASSERT_EQUAL_UINT8(folder.item->id, ads.parent);
+    TEST_ASSERT_EQUAL_UINT8(folder.item->id, pcal.parent);
+    TEST_ASSERT_EQUAL_STRING("ADS1015 0x48", ads.item->name);
+    TEST_ASSERT_EQUAL_STRING("PCAL 0x20", pcal.item->name);
+    TEST_ASSERT_EQUAL_UINT8(CRSF_INFO, ads.item->type);
+    TEST_ASSERT_FALSE(bool(ads.callback));
+    auto adsValue = reinterpret_cast<stringParameter *>(ads.item);
+    auto pcalValue = reinterpret_cast<stringParameter *>(pcal.item);
+    TEST_ASSERT_EQUAL_STRING("Checking", adsValue->value);
+    TEST_ASSERT_EQUAL_STRING("No response", pcalValue->value);
+
+    devices[0].state = DeviceState::Lost;
+    devices[1].state = DeviceState::Inactive;
+    endpoint.refreshWmI2cStatus(ads.item->id);
+    TEST_ASSERT_EQUAL_STRING("Lost", adsValue->value);
+    TEST_ASSERT_EQUAL_STRING("No response", pcalValue->value);
+    endpoint.refreshWmI2cStatus(pcal.item->id);
+    TEST_ASSERT_EQUAL_STRING("Local inputs inactive", pcalValue->value);
+    devices[0].state = DeviceState::Online;
+    endpoint.refreshWmI2cStatus(ads.item->id);
+    TEST_ASSERT_EQUAL_STRING("OK", adsValue->value);
+    devices.clear();
 }

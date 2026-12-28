@@ -13,6 +13,22 @@ typedef enum {
     COUNT
 } datatype_t;
 
+#ifdef WMI2C_ADS1015
+#define HARDWARE_I2C_ANALOG_FIELDS(X) \
+    X(HARDWARE_i2c_analog, "i2c_analog", ARRAY) \
+    X(HARDWARE_i2c_analog_count, "i2c_analog", COUNT)
+#else
+#define HARDWARE_I2C_ANALOG_FIELDS(X)
+#endif
+
+#ifdef WMI2C_PCAL8
+#define HARDWARE_I2C_SWITCH_FIELDS(X) \
+    X(HARDWARE_i2c_switch, "i2c_switch", ARRAY) \
+    X(HARDWARE_i2c_switch_count, "i2c_switch", COUNT)
+#else
+#define HARDWARE_I2C_SWITCH_FIELDS(X)
+#endif
+
 #if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
 #define HARDWARE_RXTX_ANALOG_FIELDS(X) \
     X(HARDWARE_adc_inputs, "adc_inputs", ARRAY) \
@@ -130,6 +146,8 @@ typedef enum {
     X(HARDWARE_gsensor_stk8xxx, "gsensor_stk8xxx", BOOL) \
     X(HARDWARE_thermal_lm75a, "thermal_lm75a", BOOL) \
     HARDWARE_RXTX_ANALOG_FIELDS(X) \
+    HARDWARE_I2C_ANALOG_FIELDS(X) \
+    HARDWARE_I2C_SWITCH_FIELDS(X) \
     X(HARDWARE_pwm_outputs, "pwm_outputs", ARRAY) \
     X(HARDWARE_pwm_outputs_count, "pwm_outputs", COUNT) \
     X(HARDWARE_pwm_output_drive, "pwm_output_drive", ARRAY) \

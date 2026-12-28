@@ -8,6 +8,9 @@
 #include "OTA.h"
 #if defined(WMRXTX_ANALOG)
 #include "WmAnalogArming.h"
+#ifdef WMI2C_ADS1015
+#include "WmAnalog.h"
+#endif
 #endif
 
 void TXModuleEndpoint::RcPacketToChannelsData(const crsf_header_t *message, const uint8_t offset
@@ -21,7 +24,11 @@ void TXModuleEndpoint::RcPacketToChannelsData(const crsf_header_t *message, cons
     uint8_t rcPacketIndex = 0;
     uint8_t rcPacketOffset = offset;
     if (WmAnalogArming::serialInput(input) && offset < 16) {
+#ifdef WMI2C_ADS1015
+        const uint8_t maxAdcChannels = WmAnalog::localInputCount();
+#else
         const uint8_t maxAdcChannels = std::min(MAX_ADC_CHANNELS, GPIO_PIN_ADC_INPUTS_COUNT);
+#endif
         rcPacketChannels -= maxAdcChannels;
         rcPacketIndex = maxAdcChannels;
         rcPacketOffset = maxAdcChannels;

@@ -19,6 +19,21 @@ static int analogDead = 2;
 static int analogFilterCenti = 90;
 static volatile int analogReadings[MAX_ADC_CHANNELS];
 
+static int gpioInputCount()
+{
+    return std::min(MAX_ADC_CHANNELS, GPIO_PIN_ADC_INPUTS_COUNT);
+}
+
+#ifdef WMI2C_ADS1015
+static bool adsFresh[MAX_ADC_CHANNELS];
+static uint16_t adsCalibrating;
+
+uint8_t WmAnalog::localInputCount()
+{
+    return gpioInputCount() + WmI2cInputs::analogCount();
+}
+#endif
+
 struct Gauge {
     int channel = -1;
     int lowMillis = 6400;
@@ -56,8 +71,23 @@ void startInputCalibration()
     for (int ch = 0; ch < (CRSF_NUM_CHANNELS + CRSF_EXTRA_CHANNELS); ++ch) {
         ChannelData[ch] = CRSF_CHANNEL_VALUE_MID;
     }
-    const int maxAdcChannels = std::min(MAX_ADC_CHANNELS, GPIO_PIN_ADC_INPUTS_COUNT);
+    const int gpioChannels = gpioInputCount();
+    int maxAdcChannels = gpioChannels;
+#ifdef WMI2C_ADS1015
+    adsCalibrating = 0;
+    maxAdcChannels = WmAnalog::localInputCount();
+#endif
     for (int ch = 0; ch < maxAdcChannels; ++ch) {
+#ifdef WMI2C_ADS1015
+        if (ch >= gpioChannels) {
+            const int index = ch - gpioChannels;
+            uint16_t value;
+            ChannelData[ch] = WmI2cInputs::analogFallback(index);
+            if (!WmI2cInputs::readAnalog(index, value) || !adsFresh[ch])
+                continue;
+            adsCalibrating |= 1U << ch;
+        }
+#endif
         const uint16_t chValue = analogReadings[ch];
         tx_config_t::analog_calibration_t::chan_calib c;
         c.min = c.mid = c.max = chValue;
@@ -104,19 +134,26 @@ static int32_t adcToMilliVolts(uint32_t adc)
 
 bool WmAnalog::start()
 {
-    if (GPIO_PIN_ADC_INPUTS_COUNT > 0) {
-        const int maxAdcChannels = std::min(MAX_ADC_CHANNELS, GPIO_PIN_ADC_INPUTS_COUNT);
-        for (int ch = 0; ch < maxAdcChannels; ++ch) {
+    const int gpioChannels = gpioInputCount();
+    int localChannels = gpioChannels;
+#ifdef WMI2C_ADS1015
+    localChannels = localInputCount();
+#endif
+    if (localChannels > 0) {
+        for (int ch = 0; ch < gpioChannels; ++ch) {
             const int8_t pin = GPIO_PIN_ADC_INPUTS[ch];
             if (isAnalogPin(pin)) {
                 pinMode(pin, INPUT);
-            }
-            else {
+            } else {
                 pinMode(pin, INPUT_PULLUP);
             }
         }
+#ifdef WMI2C_ADS1015
+        for (int ch = gpioChannels; ch < localChannels; ++ch)
+            ChannelData[ch] = WmI2cInputs::analogFallback(ch - gpioChannels);
+#endif
         // Defaults for the channels not driven by the ADC, until the handset delivers them.
-        for (int ch = maxAdcChannels; ch < (CRSF_NUM_CHANNELS + CRSF_EXTRA_CHANNELS); ++ch) {
+        for (int ch = localChannels; ch < (CRSF_NUM_CHANNELS + CRSF_EXTRA_CHANNELS); ++ch) {
             ChannelData[ch] = CRSF_CHANNEL_VALUE_MID;
         }
 
@@ -153,7 +190,7 @@ bool WmAnalog::start()
 
 void WmAnalog::sample(bool initial)
 {
-    const int maxAdcChannels = std::min(MAX_ADC_CHANNELS, GPIO_PIN_ADC_INPUTS_COUNT);
+    const int maxAdcChannels = gpioInputCount();
     const float f = analogFilterCenti / 100.0f;
     for (int ch = 0; ch < maxAdcChannels; ++ch) {
         const int8_t pin = GPIO_PIN_ADC_INPUTS[ch];
@@ -162,6 +199,21 @@ void WmAnalog::sample(bool initial)
                 f * analogReadings[ch] + (1.0 - f) * analogRead(pin);
         }
     }
+#ifdef WMI2C_ADS1015
+    const int localChannels = localInputCount();
+    for (int ch = maxAdcChannels; ch < localChannels; ++ch) {
+        const int index = ch - maxAdcChannels;
+        uint16_t raw;
+        if (!WmI2cInputs::readAnalog(index, raw)) {
+            adsFresh[ch] = false;
+            ChannelData[ch] = WmI2cInputs::analogFallback(index);
+            continue;
+        }
+        analogReadings[ch] = (initial || !adsFresh[ch]) ? raw :
+            f * analogReadings[ch] + (1.0f - f) * raw;
+        adsFresh[ch] = true;
+    }
+#endif
     const uint32_t vbat = analogRead(hardware_pin(HARDWARE_vbat));
     static MedianAvgFilter<uint16_t, 5> smooth;
     static uint32_t vbatMillis;
@@ -170,7 +222,15 @@ void WmAnalog::sample(bool initial)
     }
     if (calibState.counter > 0) {
         --calibState.counter;
-        for (int ch = 0; ch < maxAdcChannels; ++ch) {
+        int calibrationChannels = maxAdcChannels;
+#ifdef WMI2C_ADS1015
+        calibrationChannels = localChannels;
+#endif
+        for (int ch = 0; ch < calibrationChannels; ++ch) {
+#ifdef WMI2C_ADS1015
+            if (ch >= maxAdcChannels && (!adsFresh[ch] || !(adsCalibrating & (1U << ch))))
+                continue;
+#endif
             const uint16_t chValue = analogReadings[ch];
             tx_config_t::analog_calibration_t::chan_calib c = config.GetCalibration(ch);
             if (chValue > c.max) {
@@ -207,6 +267,11 @@ void WmAnalog::sample(bool initial)
                     ChannelData[ch] = CRSF_CHANNEL_VALUE_STD_MIN;
                 }
             }
+#ifdef WMI2C_ADS1015
+            for (int ch = maxAdcChannels; ch < localChannels; ++ch)
+                if (adsFresh[ch])
+                    ChannelData[ch] = analogToCrsf(ch, analogReadings[ch]);
+#endif
         }
         if (gauge.channel >= 0) {
             const int gaugeD = vbatMillis - gauge.lowMillis;

@@ -133,6 +133,14 @@ typedef enum {
     HARDWARE_adc_inputs,
     HARDWARE_adc_inputs_count,
     HARDWARE_gauge_pwm,
+#ifdef WMI2C_ADS1015
+    HARDWARE_i2c_analog,
+    HARDWARE_i2c_analog_count,
+#endif
+#ifdef WMI2C_PCAL8
+    HARDWARE_i2c_switch,
+    HARDWARE_i2c_switch_count,
+#endif
 #endif
     
     // PWM

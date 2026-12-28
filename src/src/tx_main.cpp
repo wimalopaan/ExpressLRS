@@ -10,6 +10,7 @@
 
 #include "devHandset.h"
 #include "devADC.h"
+#include "WmI2cInputs.h"
 #include "devLED.h"
 #include "devTXLUA.h"
 #include "devWIFI.h"
@@ -150,6 +151,9 @@ device_affinity_t ui_devices[] = {
   {&RGB_device, 0},
   {&TXLUA_device, 1},
   {&ADC_device, 1},
+#ifdef HAS_WM_I2C_INPUTS
+  {&WmI2cInputs_device, 1},
+#endif
   {&WIFI_device, 0},
   {&Button_device, 0},
 #if defined(PLATFORM_ESP32)

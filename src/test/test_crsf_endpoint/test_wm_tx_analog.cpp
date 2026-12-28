@@ -1,6 +1,7 @@
 #define TARGET_TX 1
 #define WMEXTENSION 1
 #define WMRXTX_ANALOG 1
+#define WMI2C_ADS1015 1
 #define GPIO_PIN_ADC_INPUTS_COUNT 2
 #define GPIO_PIN_ADC_INPUTS analogPins
 #define A0 0
@@ -12,6 +13,7 @@
 #include "config.h"
 #include "PWM.h"
 #include "logging.h"
+#include "../../lib/ADC/WmI2cInputValues.h"
 
 namespace
 {
@@ -22,6 +24,20 @@ int digitalValue = HIGH;
 int modes[2];
 int gaugeDuty = -1;
 unsigned gaugeWrites;
+uint8_t externalCount;
+bool externalFresh;
+uint16_t externalValue;
+}
+
+namespace WmI2cInputs
+{
+uint8_t analogCount() { return externalCount; }
+bool readAnalog(uint8_t, uint16_t &value)
+{
+    value = externalValue;
+    return externalFresh;
+}
+uint16_t analogFallback(uint8_t) { return CRSF_CHANNEL_VALUE_STD_MIN; }
 }
 
 int hardware_pin(nameType name)
@@ -64,6 +80,7 @@ struct AnalogConfigFixture
 
 void wmTxAnalogPreservesSamplingAndCalibration()
 {
+    externalCount = 0;
     for (auto &ch : ChannelData) ch = 99;
     modes[0] = modes[1] = -1;
     gaugeWrites = 0;
@@ -103,4 +120,94 @@ void wmTxAnalogPreservesSamplingAndCalibration()
     analogValue = 1000;
     WmAnalog::sample(true);
     TEST_ASSERT_EQUAL_UINT32(CRSF_CHANNEL_VALUE_MID, ChannelData[0]);
+}
+
+void wmTxI2cAnalogReservesChannelAndUsesFallback()
+{
+    externalCount = 1;
+    externalFresh = false;
+    auto &calibration = mockAnalogConfig.calibration.channels[2];
+    calibration.min = 200;
+    calibration.mid = 1000;
+    calibration.max = 1800;
+    mockAnalogConfig.SetVBatCalib(14000);
+    TEST_ASSERT_TRUE(WmAnalog::start());
+    TEST_ASSERT_EQUAL_UINT8(3, WmAnalog::localInputCount());
+    TEST_ASSERT_EQUAL_UINT32(CRSF_CHANNEL_VALUE_STD_MIN, ChannelData[2]);
+    TEST_ASSERT_EQUAL_UINT32(CRSF_CHANNEL_VALUE_MID, ChannelData[3]);
+
+    externalFresh = true;
+    externalValue = WmI2cInputs::adsValue(0x3e80);
+    setAnalogFilter(99);
+    WmAnalog::sample();
+    TEST_ASSERT_EQUAL_UINT32(CRSF_CHANNEL_VALUE_MID, ChannelData[2]);
+
+    externalFresh = false;
+    WmAnalog::sample();
+    TEST_ASSERT_EQUAL_UINT8(3, WmAnalog::localInputCount());
+    TEST_ASSERT_EQUAL_UINT32(CRSF_CHANNEL_VALUE_STD_MIN, ChannelData[2]);
+    externalFresh = true;
+    externalValue = WmI2cInputs::adsValue(0x7080);
+    WmAnalog::sample();
+    TEST_ASSERT_EQUAL_UINT32(CRSF_CHANNEL_VALUE_STD_MAX, ChannelData[2]);
+}
+
+void wmTxI2cSwitchDebouncesAndPreservesThreePositions()
+{
+    WmI2cInputs::SwitchInput input;
+    input.observe(true, false, 10);
+    input.observe(true, false, 20);
+    TEST_ASSERT_FALSE(input.sample.fresh(20));
+    input.observe(false, true, 30);
+    input.observe(true, false, 40);
+    input.observe(true, false, 50);
+    input.observe(true, false, 60);
+    TEST_ASSERT_TRUE(input.sample.fresh(60));
+    TEST_ASSERT_EQUAL_UINT16(0, input.sample.value);
+    input.observe(false, false, 70);
+    input.observe(false, false, 80);
+    input.observe(false, false, 90);
+    TEST_ASSERT_EQUAL_UINT16(1, input.sample.value);
+    input.observe(true, true, 100);
+    input.observe(true, true, 110);
+    input.observe(true, true, 120);
+    TEST_ASSERT_EQUAL_UINT16(2, input.sample.value);
+    input.observe(false, true, 210);
+    TEST_ASSERT_FALSE(input.sample.fresh(220));
+    input.observe(true, true, 230);
+    TEST_ASSERT_FALSE(input.sample.fresh(230));
+}
+
+void wmTxI2cSwitchEncodesSet4AndSet4m()
+{
+    const WmI2cInputs::SwitchGroup groups[] = {{240, 0x8009}, {241, 0x0102}};
+    uint8_t payload[9];
+    const uint8_t set4[] = {CRSF_COMMAND_SWITCH, CRSF_SUBCMD_SWITCH_SET4, 240, 0x80, 0x09};
+    TEST_ASSERT_EQUAL_UINT8(sizeof(set4), WmI2cInputs::encodeSwitchPayload(payload, groups, 1));
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(set4, payload, sizeof(set4));
+    const uint8_t set4m[] = {CRSF_COMMAND_SWITCH, CRSF_SUBCMD_SWITCH_SET4M, 2, 240, 0x80, 0x09, 241, 1, 2};
+    TEST_ASSERT_EQUAL_UINT8(sizeof(set4m), WmI2cInputs::encodeSwitchPayload(payload, groups, 2));
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(set4m, payload, sizeof(set4m));
+}
+
+void wmTxI2cHealthTracksReadsAndRecovery()
+{
+    using namespace WmI2cInputs;
+    DeviceHealth health;
+    TEST_ASSERT_EQUAL_UINT8(uint8_t(DeviceState::Checking), uint8_t(health.state(0)));
+    health.failed = true;
+    TEST_ASSERT_EQUAL_UINT8(uint8_t(DeviceState::NoResponse), uint8_t(health.state(50)));
+    health.readOk(UINT32_MAX - 50);
+    TEST_ASSERT_EQUAL_UINT8(uint8_t(DeviceState::Online), uint8_t(health.state(30)));
+    TEST_ASSERT_EQUAL_UINT8(uint8_t(DeviceState::Lost), uint8_t(health.state(50)));
+    health.readOk(60);
+    TEST_ASSERT_EQUAL_UINT8(uint8_t(DeviceState::Online), uint8_t(health.state(60)));
+}
+
+void wmTxI2cSwitchAcceptsPcal8AddressRanges()
+{
+    for (int address : {0x20, 0x21, 0x22, 0x27, 0x38, 0x3f, 0x70, 0x73})
+        TEST_ASSERT_TRUE(WmI2cInputs::isPcal8Address(address));
+    for (int address : {0x1f, 0x28, 0x37, 0x40, 0x48, 0x6f, 0x74, 0xa0})
+        TEST_ASSERT_FALSE(WmI2cInputs::isPcal8Address(address));
 }

@@ -13,6 +13,9 @@
 #if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
 #include "WmAnalogArming.h"
 #include "WmAnalogWifi.h"
+#ifdef WMI2C_ADS1015
+#include "WmAnalog.h"
+#endif
 #if defined(WMESPNOW)
 #include "WmTxEspNow.h"
 #endif
@@ -144,6 +147,11 @@ void TXModuleEndpoint::handleMessage(const crsf_header_t *message)
     else if (extMessage->frame_size >= CRSF_EXT_FRAME_SIZE(1) &&
              (packetType == CRSF_FRAMETYPE_PARAMETER_READ || packetType == CRSF_FRAMETYPE_PARAMETER_WRITE))
     {
+#ifdef HAS_WM_I2C_INPUTS
+        if (packetType == CRSF_FRAMETYPE_PARAMETER_READ &&
+            extMessage->frame_size >= CRSF_EXT_FRAME_SIZE(2) && extMessage->payload[1] == 0)
+            refreshWmI2cStatus(extMessage->payload[0]);
+#endif
         if (packetType == CRSF_FRAMETYPE_PARAMETER_WRITE)
         {
             if (extMessage->payload[0] == 0)
@@ -242,7 +250,12 @@ void TXModuleEndpoint::RcPacketToChannelsData(const crsf_header_t *message
 #if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
     if (input != WmAnalogArming::RcInput::SerialArmingOnly)
     {
-        const uint8_t firstChannel = WmAnalogArming::serialInput(input) ? std::min(MAX_ADC_CHANNELS, GPIO_PIN_ADC_INPUTS_COUNT) : 0;
+#ifdef WMI2C_ADS1015
+        const uint8_t localChannels = WmAnalog::localInputCount();
+#else
+        const uint8_t localChannels = std::min(MAX_ADC_CHANNELS, GPIO_PIN_ADC_INPUTS_COUNT);
+#endif
+        const uint8_t firstChannel = WmAnalogArming::serialInput(input) ? localChannels : 0;
         handset->RCDataReceived(&localChannelData[firstChannel], CRSF_NUM_CHANNELS - firstChannel, firstChannel);
     }
 #else
