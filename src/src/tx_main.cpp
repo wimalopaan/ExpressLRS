@@ -445,10 +445,31 @@ expresslrs_tlm_ratio_e ICACHE_RAM_ATTR UpdateTlmRatioEffective()
   return retVal;
 }
 
+uint8_t ICACHE_RAM_ATTR adjustSwitchModeForAirRate(OtaSwitchMode_e eSwitchMode, uint8_t packetSize)
+{
+  if (config.GetLinkMode() == TX_MAVLINK_MODE)
+    return smHybridOr16ch;
+  return OtaSwitchModeSupported(eSwitchMode, packetSize) ? eSwitchMode : smWideOr8ch;
+}
+
 void ICACHE_RAM_ATTR GenerateSyncPacketData(OTA_Sync_s * const syncPtr)
 {
-  const uint8_t SwitchEncMode = config.GetSwitchMode();
-  const uint8_t Index = (syncSpamCounter) ? config.GetRate() : ExpressLRS_currAirRate_Modparams->index;
+  const auto *rate = ExpressLRS_currAirRate_Modparams;
+  uint8_t SwitchEncMode = OtaSwitchModeCurrent;
+  if (syncSpamCounter)
+  {
+    const auto *nextRate = get_elrs_airRateConfig(config.GetRate());
+    const auto nextMode = adjustSwitchModeForAirRate((OtaSwitchMode_e)config.GetSwitchMode(), nextRate->PayloadLength);
+#if defined(WMEXTENSION) && defined(WMCRSF_CHAN_EXT)
+    // Only Full Resolution packets can announce 32ch with its CRC marker.
+    if (OtaIsFullRes || nextMode != sm32chRate4)
+#endif
+    {
+      rate = nextRate;
+      SwitchEncMode = nextMode;
+    }
+  }
+  const uint8_t Index = rate->index;
 
   if (syncSpamCounter)
     --syncSpamCounter;
@@ -466,7 +487,7 @@ void ICACHE_RAM_ATTR GenerateSyncPacketData(OTA_Sync_s * const syncPtr)
 
   syncPtr->fhssIndex = FHSSgetCurrIndex();
   syncPtr->nonce = OtaNonce;
-  syncPtr->rfRateEnum = get_elrs_airRateConfig(Index)->enum_rate;
+  syncPtr->rfRateEnum = rate->enum_rate;
   syncPtr->switchEncMode = SwitchEncMode & 1;
   syncPtr->switchEncMode12 = SwitchEncMode >> 1;
   syncPtr->newTlmRatio = newTlmRatio - TLM_RATIO_NO_TLM;
@@ -487,22 +508,14 @@ uint8_t adjustPacketRateForBaud(const uint8_t rateIndex)
   return get_elrs_HandsetRate_max(rateIndex, handset->getMinPacketInterval());
 }
 
-uint8_t adjustSwitchModeForAirRate(OtaSwitchMode_e eSwitchMode, uint8_t packetSize)
-{
-    // Only the fullres modes have 3 switch modes, so reset the switch mode if outside the
-    // range for 4ch mode
-    if (packetSize == OTA4_PACKET_SIZE && eSwitchMode > smHybridOr16ch)
-        return smWideOr8ch;
-    return eSwitchMode;
-}
-
 void SetRFLinkRate(uint8_t index) // Set speed of RF link
 {
   expresslrs_mod_settings_s *const ModParams = get_elrs_airRateConfig(index);
   expresslrs_rf_pref_params_s *const RFperf = get_elrs_RFperfParams(index);
   // Binding always uses invertIQ
   bool invertIQ = InBindingMode || (UID[5] & 0x01);
-  OtaSwitchMode_e newSwitchMode = (OtaSwitchMode_e)config.GetSwitchMode();
+  const auto newSwitchMode = (OtaSwitchMode_e)adjustSwitchModeForAirRate(
+      (OtaSwitchMode_e)config.GetSwitchMode(), ModParams->PayloadLength);
 
   const bool subGHz = RadioBandMod::isB900(ModParams->radio_type);
 

@@ -248,7 +248,7 @@ static void ICACHE_RAM_ATTR GenerateChannelData8ch(OTA_Packet_s * const otaPktPt
 
 static bool FullResIsHighAux;
 #if defined(UNIT_TEST)
-void OtaSetFullResNextChannelSet(bool next) { WmOta::setFullResNextChannelSet(FullResIsHighAux, next); }
+void OtaSetFullResNextChannelSet(bool next) { FullResIsHighAux = next; }
 #endif
 static void ICACHE_RAM_ATTR GenerateChannelData12ch(OTA_Packet_s * const otaPktPtr, const uint32_t *channelData, bool const stubbornAck)
 {
@@ -416,18 +416,19 @@ bool ICACHE_RAM_ATTR UnpackChannelData8ch(OTA_Packet_s const * const otaPktPtr, 
     return ota8->rc.stubbornAck;
 }
 
-void OtaResetChannelDataComplete()
+void ICACHE_RAM_ATTR OtaResetChannelDataComplete()
 {
     OtaChannelDataComplete = false;
+    WmOta::resetUnpack();
 }
 
 /**
  * @brief True if the current packet mode carries this channel (0-based)
- * Hybrid/Wide and full res 12ch carry CH1-12, full res 8ch CH1-8, full res 16ch CH1-16
+ * Hybrid/Wide and full res 12ch carry CH1-12; other full res modes carry CH1-8/16/32.
  */
 bool OtaIsChannelInCurrentMode(uint8_t channel)
 {
-    // Every mode except full res 16ch also puts the arm status in CH14 (AUX10)
+    // Modes with fewer than 16 channels also put the arm status in CH14 (AUX10).
     return channel < OtaNumChannels || channel == 13;
 }
 
@@ -456,9 +457,15 @@ bool ICACHE_RAM_ATTR OtaIsChannelDataComplete(uint32_t const *channelData)
 
 bool ICACHE_RAM_ATTR ValidatePacketCrcFull(OTA_Packet_s * const otaPktPtr)
 {
+#if defined(TARGET_RX) || defined(UNIT_TEST)
+    constexpr bool uplink = true;
+#else
+    constexpr bool uplink = false;
+#endif
     uint16_t nonceValidator = (otaPktPtr->std.type == PACKET_TYPE_SYNC) ? 0 : OtaNonce;
     uint16_t const calculatedCRC =
-        ota_crc.calc((uint8_t*)otaPktPtr, OTA8_CRC_CALC_LEN, OtaCrcInitializer ^ nonceValidator);
+        ota_crc.calc((uint8_t*)otaPktPtr, OTA8_CRC_CALC_LEN,
+                     WmOta::fullResCrcSeed(*otaPktPtr, OtaCrcInitializer ^ nonceValidator, uplink));
     return otaPktPtr->full.crc == calculatedCRC;
 }
 
@@ -478,8 +485,14 @@ bool ICACHE_RAM_ATTR ValidatePacketCrcStd(OTA_Packet_s * const otaPktPtr)
 
 void ICACHE_RAM_ATTR GeneratePacketCrcFull(OTA_Packet_s * const otaPktPtr)
 {
+#if defined(TARGET_TX) || defined(UNIT_TEST)
+    constexpr bool uplink = true;
+#else
+    constexpr bool uplink = false;
+#endif
     uint16_t nonceValidator = (otaPktPtr->std.type == PACKET_TYPE_SYNC) ? 0 : OtaNonce;
-    otaPktPtr->full.crc = ota_crc.calc((uint8_t*)otaPktPtr, OTA8_CRC_CALC_LEN, OtaCrcInitializer ^ nonceValidator);
+    otaPktPtr->full.crc = ota_crc.calc((uint8_t*)otaPktPtr, OTA8_CRC_CALC_LEN,
+                                      WmOta::fullResCrcSeed(*otaPktPtr, OtaCrcInitializer ^ nonceValidator, uplink));
 }
 
 void ICACHE_RAM_ATTR GeneratePacketCrcStd(OTA_Packet_s * const otaPktPtr)
@@ -503,10 +516,10 @@ void OtaUpdateSerializers(OtaSwitchMode_e const switchMode, uint8_t packetSize)
         if (switchMode == smWideOr8ch)
             OtaPackChannelData = WmOta::selectPack8(&GenerateChannelData8ch);
         else
-            OtaPackChannelData = WmOta::selectPackNext(&GenerateChannelData12ch);
+            OtaPackChannelData = WmOta::selectPackNext(&GenerateChannelData12ch, switchMode);
         #endif
         #if defined(TARGET_RX) || defined(UNIT_TEST)
-        OtaUnpackChannelData = WmOta::selectUnpack(&UnpackChannelData8ch);
+        OtaUnpackChannelData = WmOta::selectUnpack(&UnpackChannelData8ch, switchMode);
         #endif
 
         switch (switchMode)
@@ -520,6 +533,11 @@ void OtaUpdateSerializers(OtaSwitchMode_e const switchMode, uint8_t packetSize)
         case smHybridOr16ch:
             OtaNumChannels = 16;
             break;
+#if defined(WMEXTENSION) && defined(WMCRSF_CHAN_EXT)
+        case sm32chRate4:
+            OtaNumChannels = 32;
+            break;
+#endif
         }
     } // is8ch
     else

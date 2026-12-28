@@ -136,7 +136,7 @@ static void setupValueIndex(bool init)
     case STATE_SWITCH:
         values_min = 0;
         values_max = display->getValueCount((menu_item_t)state_machine.getParentState())-1;
-        values_index = config.GetSwitchMode();
+        values_index = OtaSwitchModeCurrent;
         break;
     case STATE_ANTENNA:
         values_min = 0;

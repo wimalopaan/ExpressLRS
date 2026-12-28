@@ -801,6 +801,9 @@ void test_unpackAirportData_full_countBeyondPayload()
 void test_wm_fullres_8ch();
 void test_wm_fullres_12ch();
 void test_wm_fullres_32ch_packets();
+void test_wm_fullres_16ch_packets();
+void test_wm_fullres_32ch_crc();
+void test_wm_switch_mode_migration();
 void test_wm_fullres_filter();
 void test_wm_fullres_power_and_arm();
 void test_wm_hybrid_packets();
@@ -817,6 +820,9 @@ int main(int argc, char **argv)
     RUN_TEST(test_wm_fullres_8ch);
     RUN_TEST(test_wm_fullres_12ch);
     RUN_TEST(test_wm_fullres_32ch_packets);
+    RUN_TEST(test_wm_fullres_16ch_packets);
+    RUN_TEST(test_wm_fullres_32ch_crc);
+    RUN_TEST(test_wm_switch_mode_migration);
     RUN_TEST(test_wm_fullres_filter);
     RUN_TEST(test_wm_fullres_power_and_arm);
     RUN_TEST(test_wm_hybrid_packets);

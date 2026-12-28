@@ -1,6 +1,7 @@
 #if defined(WMEXTENSION) && defined(WMCRSF_CHAN_EXT)
 
 #include "OTA.h"
+#include "WmOta.h"
 #include "common.h"
 #include "unity.h"
 
@@ -71,10 +72,14 @@ void test_wm_fullres_32ch_packets()
         {0xf4, 0xe0, 0xc4, 0x23, 0xd0, 0x44, 0xf0, 0x05, 0x28, 0xe1, 0x88},
     };
     uint32_t input[32];
-    uint32_t output[32]{};
+    uint32_t output[32];
+    for (auto &ch : output)
+        ch = CRSF_CHANNEL_VALUE_UNSET;
     fillChannels(input);
     linkStats.uplink_TX_Power = 6;
-    OtaUpdateSerializers(smHybridOr16ch, OTA8_PACKET_SIZE);
+    OtaUpdateSerializers(sm32chRate4, OTA8_PACKET_SIZE);
+    OtaResetChannelDataComplete();
+    TEST_ASSERT_TRUE(OtaIsChannelInCurrentMode(31));
     for (unsigned group = 0; group < 4; ++group)
     {
         OTA_Packet_s packet{};
@@ -83,8 +88,94 @@ void test_wm_fullres_32ch_packets()
         TEST_ASSERT_TRUE(OtaUnpackChannelData(&packet, output));
         checkChannels(output, input, 4 * group, 4);
         checkChannels(output, input, 16 + 4 * group, 4);
+        TEST_ASSERT_EQUAL(group == 3, OtaIsChannelDataComplete(output));
     }
     checkChannels(output, input, 0, 32);
+
+    for (auto &ch : output)
+        ch = CRSF_CHANNEL_VALUE_UNSET;
+    OtaResetChannelDataComplete();
+    OTA_Packet_s packet{};
+    OtaPackChannelData(&packet, input, true);
+    OtaUnpackChannelData(&packet, output);
+    TEST_ASSERT_FALSE(OtaIsChannelDataComplete(output));
+}
+
+void test_wm_fullres_16ch_packets()
+{
+    uint32_t input[32];
+    uint32_t output[32];
+    fillChannels(input);
+    for (auto &ch : output)
+        ch = CRSF_CHANNEL_VALUE_UNSET;
+    OtaUpdateSerializers(smHybridOr16ch, OTA8_PACKET_SIZE);
+    OtaSetFullResNextChannelSet(false);
+    OtaResetChannelDataComplete();
+    TEST_ASSERT_FALSE(OtaIsChannelInCurrentMode(16));
+    linkStats.uplink_TX_Power = 5;
+    for (unsigned group = 0; group < 2; ++group)
+    {
+        OTA_Packet_s packet{};
+        OtaPackChannelData(&packet, input, true);
+        TEST_ASSERT_EQUAL_HEX8(0xa4 + 0x40 * group, reinterpret_cast<uint8_t *>(&packet)[0]);
+        TEST_ASSERT_TRUE(OtaUnpackChannelData(&packet, output));
+        checkChannels(output, input, 8 * group, 8);
+        TEST_ASSERT_EQUAL(group == 1, OtaIsChannelDataComplete(output));
+    }
+    TEST_ASSERT_EQUAL_UINT32(CRSF_CHANNEL_VALUE_UNSET, output[16]);
+}
+
+void test_wm_fullres_32ch_crc()
+{
+    Crc2Byte standard;
+    standard.init(16, ELRS_CRC16_POLY);
+    OtaCrcInitializer = 0x1234;
+    OtaNonce = 0x56;
+    const uint16_t seed = OtaCrcInitializer ^ OtaNonce;
+    OTA_Packet_s packet{};
+    packet.std.type = PACKET_TYPE_RCDATA;
+    const auto bytes = reinterpret_cast<uint8_t *>(&packet);
+
+    OtaUpdateSerializers(sm32chRate4, OTA8_PACKET_SIZE);
+    TEST_ASSERT_EQUAL_HEX16(seed, WmOta::fullResCrcSeed(packet, seed, false)); // Downlink link stats share type 0.
+    OtaGeneratePacketCrc(&packet);
+    TEST_ASSERT_EQUAL_HEX16(standard.calc(bytes, OTA8_CRC_CALC_LEN, seed ^ 0x8000), packet.full.crc);
+    TEST_ASSERT_TRUE(OtaValidatePacketCrc(&packet));
+
+    OtaUpdateSerializers(smHybridOr16ch, OTA8_PACKET_SIZE);
+    TEST_ASSERT_FALSE(OtaValidatePacketCrc(&packet));
+    OtaGeneratePacketCrc(&packet);
+    TEST_ASSERT_EQUAL_HEX16(standard.calc(bytes, OTA8_CRC_CALC_LEN, seed), packet.full.crc);
+    OtaUpdateSerializers(sm32chRate4, OTA8_PACKET_SIZE);
+    TEST_ASSERT_FALSE(OtaValidatePacketCrc(&packet));
+
+    packet.std.type = PACKET_TYPE_DATA;
+    OtaGeneratePacketCrc(&packet);
+    TEST_ASSERT_EQUAL_HEX16(standard.calc(bytes, OTA8_CRC_CALC_LEN, seed), packet.full.crc);
+
+    packet = {};
+    packet.std.type = PACKET_TYPE_SYNC;
+    packet.full.sync.sync.switchEncMode = 1;
+    packet.full.sync.sync.switchEncMode12 = 1;
+    OtaGeneratePacketCrc(&packet);
+    TEST_ASSERT_EQUAL_HEX16(standard.calc(bytes, OTA8_CRC_CALC_LEN, OtaCrcInitializer ^ 0x8000), packet.full.crc);
+    OtaUpdateSerializers(smWideOr8ch, OTA8_PACKET_SIZE);
+    TEST_ASSERT_TRUE(OtaValidatePacketCrc(&packet));
+    packet.full.crc = standard.calc(bytes, OTA8_CRC_CALC_LEN, OtaCrcInitializer);
+    TEST_ASSERT_FALSE(OtaValidatePacketCrc(&packet));
+    packet.full.sync.sync.switchEncMode12 = 0;
+    OtaGeneratePacketCrc(&packet);
+    TEST_ASSERT_EQUAL_HEX16(standard.calc(bytes, OTA8_CRC_CALC_LEN, OtaCrcInitializer), packet.full.crc);
+}
+
+void test_wm_switch_mode_migration()
+{
+    TEST_ASSERT_TRUE(OtaSwitchModeSupported(sm32chRate4, OTA8_PACKET_SIZE));
+    TEST_ASSERT_FALSE(OtaSwitchModeSupported(sm32chRate4, OTA4_PACKET_SIZE));
+    TEST_ASSERT_EQUAL(sm32chRate4, WmOta::migrateLegacySwitchMode(smHybridOr16ch, OTA8_PACKET_SIZE, false));
+    TEST_ASSERT_EQUAL(smHybridOr16ch, WmOta::migrateLegacySwitchMode(smHybridOr16ch, OTA8_PACKET_SIZE, true));
+    TEST_ASSERT_EQUAL(smHybridOr16ch, WmOta::migrateLegacySwitchMode(smHybridOr16ch, OTA4_PACKET_SIZE, false));
+    TEST_ASSERT_EQUAL(sm12ch, WmOta::migrateLegacySwitchMode(sm12ch, OTA8_PACKET_SIZE, false));
 }
 
 void test_wm_fullres_filter()
@@ -93,6 +184,7 @@ void test_wm_fullres_filter()
     uint32_t output[32]{};
     fillChannels(input);
     OtaUpdateSerializers(smWideOr8ch, OTA8_PACKET_SIZE);
+    OtaResetChannelDataComplete();
     OTA_Packet_s packet{};
     OtaPackChannelData(&packet, input, false);
     TEST_ASSERT_FALSE(OtaUnpackChannelData(&packet, output));

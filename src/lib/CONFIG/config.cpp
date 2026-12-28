@@ -4,6 +4,7 @@
 #include "device.h"
 #include "POWERMGNT.h"
 #include "OTA.h"
+#include "WmOta.h"
 #include "helpers.h"
 #include "logging.h"
 #if defined(PLATFORM_ESP32)
@@ -41,6 +42,20 @@ void BindphraseConfigurable::SetBindPhrase(uint8_t *phrase, size_t phraseLen)
 }
 
 #if defined(TARGET_TX)
+
+#if defined(WMEXTENSION) && defined(WMCRSF_CHAN_EXT)
+static bool migrateWmSwitchMode(model_config_t &model)
+{
+    if (model.rate >= RATE_MAX)
+        return false;
+    const auto mode = WmOta::migrateLegacySwitchMode(model.switchMode,
+        get_elrs_airRateConfig(model.rate)->PayloadLength, model.linkMode == TX_MAVLINK_MODE);
+    if (mode == model.switchMode)
+        return false;
+    model.switchMode = mode;
+    return true;
+}
+#endif
 
 #define ALL_CHANGED         (EVENT_CONFIG_MODEL_CHANGED | EVENT_CONFIG_VTX_CHANGED | EVENT_CONFIG_MAIN_CHANGED | EVENT_CONFIG_FAN_CHANGED | EVENT_CONFIG_MOTION_CHANGED | EVENT_CONFIG_BUTTON_CHANGED | EVENT_CONFIG_VERSION_CHANGED)
 
@@ -279,10 +294,15 @@ void TxConfig::Load()
                 nvs_set_u32(handle, model, Model_to_U32(newModel));
             }
 
-            if (version == TX_CONFIG_VERSION)
+            else
             {
                 U32_to_Model(value, &m_config.model_config[i]);
             }
+
+#if defined(WMEXTENSION) && defined(WMCRSF_CHAN_EXT)
+            if (version == 8 && migrateWmSwitchMode(m_config.model_config[i]))
+                nvs_set_u32(handle, model, Model_to_U32(&m_config.model_config[i]));
+#endif
 
             // validate the currently selected rate is supported by the hardware and choose an appropriate default if not
             if (!isSupportedRFRate(m_config.model_config[i].rate)) {
@@ -313,6 +333,18 @@ void TxConfig::Load()
     // If version is current, all done
     if (version == TX_CONFIG_VERSION)
         return;
+
+#if defined(WMEXTENSION) && defined(WMCRSF_CHAN_EXT)
+    if (version == 8)
+    {
+        for (auto &model : m_config.model_config)
+            migrateWmSwitchMode(model);
+        m_config.version = TX_CONFIG_VERSION | TX_CONFIG_MAGIC;
+        m_modified = EVENT_CONFIG_VERSION_CHANGED;
+        Commit();
+        return;
+    }
+#endif
 
     // Can't upgrade from version <5, or when flashing a previous version, just use defaults.
     if (version < 5 || version > TX_CONFIG_VERSION)
@@ -421,7 +453,7 @@ void TxConfig::UpgradeEepromV7ToV8()
     m_modified = ALL_CHANGED;
 
     // Full Commit now
-    m_config.version = 8U | TX_CONFIG_MAGIC;
+    m_config.version = TX_CONFIG_VERSION | TX_CONFIG_MAGIC;
     Commit();
 }
 #endif

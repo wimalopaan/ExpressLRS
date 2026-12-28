@@ -26,7 +26,7 @@ static void ICACHE_RAM_ATTR pack(OTA_Packet8_s * const ota8, const uint32_t *cha
 #else
     uint8_t chSrcLow = 0;
     uint8_t chSrcHigh = 0;
-    if (OtaSwitchModeCurrent == smHybridOr16ch)
+    if (OtaSwitchModeCurrent == sm32chRate4)
     {
         switch(group) {
         case 0:
@@ -63,6 +63,8 @@ void ICACHE_RAM_ATTR pack8(OTA_Packet_s * const otaPktPtr, const uint32_t *chann
 }
 
 static uint8_t FullResGroup = 0;
+void resetPack() { FullResGroup = 0; }
+
 void ICACHE_RAM_ATTR packNext(OTA_Packet_s * const otaPktPtr, const uint32_t *channelData, bool const stubbornAck)
 {
     pack((OTA_Packet8_s * const)otaPktPtr, channelData, stubbornAck, FullResGroup);
@@ -84,6 +86,7 @@ struct ExpMean {
     bool isPrimed() const {
         return primed;
     }
+    void reset() { primed = false; }
     uint32_t process() {
         value = ((1000 - w) * value + w * input) / 1000;
         return value;
@@ -101,6 +104,14 @@ private:
 static std::array<ExpMean, 32> ch32Filters{};
 #endif
 
+void ICACHE_RAM_ATTR resetUnpack()
+{
+#if defined(WMFILTER32)
+    for (auto &filter : ch32Filters)
+        filter.reset();
+#endif
+}
+
 bool ICACHE_RAM_ATTR unpack(OTA_Packet_s const * const otaPktPtr, uint32_t *channelData)
 {
     OTA_Packet8_s const * const ota8 = (OTA_Packet8_s const * const)otaPktPtr;
@@ -111,7 +122,7 @@ bool ICACHE_RAM_ATTR unpack(OTA_Packet_s const * const otaPktPtr, uint32_t *chan
 #else
     uint8_t chDstLow = 0;
     uint8_t chDstHigh = 0;
-    if (OtaSwitchModeCurrent == smHybridOr16ch)
+    if (OtaSwitchModeCurrent == sm32chRate4)
     {
         switch (ota8->wmRc.chGroup & 0x03){
         case 0:
@@ -150,7 +161,7 @@ bool ICACHE_RAM_ATTR unpack(OTA_Packet_s const * const otaPktPtr, uint32_t *chan
         }
     }
     // In 8/12-channel mode CH14 carries the unfiltered arm status.
-    if (OtaSwitchModeCurrent != smHybridOr16ch)
+    if (OtaSwitchModeCurrent != sm32chRate4)
         channelData[13] = BIT_to_CRSF(isArmed);
 #else
     UnpackChannels4x10ToUInt11(&ota8->wmRc.chLow, &channelData[chDstLow]);

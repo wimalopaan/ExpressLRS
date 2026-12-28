@@ -126,7 +126,10 @@ static const char *switch_mode[] = {
 static const char *switch_mode_full[] = {
     "8Ch",
     "16Ch /2",
-    "12Ch Mix"
+    "12Ch Mix",
+#if defined(WMEXTENSION) && defined(WMCRSF_CHAN_EXT)
+    "32Ch /4",
+#endif
 };
 
 static const char *antenna_mode[] = {

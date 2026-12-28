@@ -24,7 +24,11 @@
 #define TX_CONFIG_MAGIC     (0b01U << 30)
 #define RX_CONFIG_MAGIC     (0b10U << 30)
 
+#if defined(WMEXTENSION) && defined(WMCRSF_CHAN_EXT)
+#define TX_CONFIG_VERSION   9U
+#else
 #define TX_CONFIG_VERSION   8U
+#endif
 #if defined(WMEXTENSION)
 #define RX_CONFIG_VERSION   12U
 #else

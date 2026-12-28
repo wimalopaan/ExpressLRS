@@ -74,7 +74,7 @@ static constexpr char tlmRatiosMav[] = ";;;;;;;;1:2;";
 static constexpr char switchmodeOpts4ch[] = "Wide;Hybrid";
 static constexpr char switchmodeOpts4chMav[] = ";Hybrid";
 #if defined(WMEXTENSION) && defined(WMCRSF_CHAN_EXT)
-static constexpr char switchmodeOpts8ch[] = "8ch;32ch Rate/4;12ch Mixed";
+static constexpr char switchmodeOpts8ch[] = "8ch;16ch Rate/2;12ch Mixed;32ch Rate/4";
 #else
 static constexpr char switchmodeOpts8ch[] = "8ch;16ch Rate/2;12ch Mixed";
 #endif
@@ -620,6 +620,8 @@ void TXModuleEndpoint::SetPacketRateIdx(uint8_t idx, bool forceChange)
 
 void TXModuleEndpoint::SetSwitchMode(uint8_t idx)
 {
+  if (!OtaSwitchModeSupported(idx, ExpressLRS_currAirRate_Modparams->PayloadLength))
+    return;
   // Only allow changing switch mode when disconnected since we need to guarantee
   // the pack and unpack functions are matched
   bool isDisconnected = connectionState == disconnected;
@@ -950,7 +952,7 @@ void TXModuleEndpoint::updateParameters()
 
   luaAntenna.options = RadioBandMod::isBDUAL(get_elrs_airRateConfig(config.GetRate())->radio_type) ? antennamodeOptsDualBand : antennamodeOpts;
 
-  setTextSelectionValue(&luaSwitch, config.GetSwitchMode());
+  setTextSelectionValue(&luaSwitch, OtaSwitchModeCurrent);
   if (isMavlinkMode)
   {
     luaSwitch.options = OtaIsFullRes ? switchmodeOpts8chMav : switchmodeOpts4chMav;

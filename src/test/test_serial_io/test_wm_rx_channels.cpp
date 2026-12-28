@@ -23,11 +23,15 @@ void test_wm_rx_channel_availability()
     TEST_ASSERT_EQUAL_HEX32(0, WmRxChannels::appendExtendedChannels(0, channels));
 
     OtaUpdateSerializers(smHybridOr16ch, OTA8_PACKET_SIZE);
+    TEST_ASSERT_EQUAL_HEX32(4, WmRxChannels::appendExtendedChannels(4, channels));
+    OtaNumChannels = 32; // The OTA library in this suite is built without WM extensions.
     TEST_ASSERT_EQUAL_HEX32(0x80010004, WmRxChannels::appendExtendedChannels(4, channels));
+    OtaUpdateSerializers(smHybridOr16ch, OTA8_PACKET_SIZE);
     rxRadioMode = RxRadioMode::EspNowSlave;
     TEST_ASSERT_FALSE(WmRxChannels::channelInCurrentMode(0, channels));
     channels[0] = 500;
     TEST_ASSERT_TRUE(WmRxChannels::channelInCurrentMode(0, channels));
+    TEST_ASSERT_EQUAL_HEX32(0x80010000, WmRxChannels::appendExtendedChannels(0, channels));
     TEST_ASSERT_EQUAL_HEX32(0x80010000, WmRxChannels::appendExtendedChannels(0, channels));
     rxRadioMode = RxRadioMode::Ota;
 }

@@ -399,16 +399,33 @@ oben beschriebene gemeinsame ELRS-Build verwenden.
 
 === 32 Kanäle, SUMD V3, SBUS und PWM
 
-- `WMCRSF_CHAN_EXT` ergänzt beim Sender **32ch Rate/4**. Die Kanalgruppen
-  laufen nacheinander; ein Kanal wird in diesem Modus nur in jedem vierten
-  Funkpaket aktualisiert. Sender und Empfänger müssen die WM-Erweiterung
-  unterstützen. Dieser Modus erweitert nicht die 16 RC-Kanäle von ESP-NOW.
-- `WMFILTER32` glättet am Empfänger. `WMFILTER32W` gewichtet den neuen Wert
+- Ist `WMCRSF_CHAN_EXT` auf Sender und Empfänger aktiv, im TX-Lua-Skript eine
+  Full-Resolution-Paketrate und dann **Switch Mode → 32ch Rate/4** für das
+  aktuelle Modell wählen. Zum Umstellen den Empfänger ausschalten. Jeder
+  Kanal wird einmal pro vier RC-Pakete übertragen. **16ch Rate/2** bleibt
+  separat verfügbar, auch für MAVLink. Bei Standard-Paketraten gibt es nur
+  **Wide** und **Hybrid**. Die ESP-NOW-Master/Slave-Weitergabe von Funkkanälen
+  bleibt auf die ersten 16 Kanäle begrenzt.
+- *Sender und Empfänger vor dem Einsatz aktualisieren.* Der neue 32-Kanal-Modus
+  kennzeichnet seine SYNC- und RC-Pakete mit einem anderen CRC-Startwert.
+  Ältere Empfänger können ihn deshalb nicht nutzen. Umgekehrt können ältere
+  WM-Empfänger mit `WMCRSF_CHAN_EXT` den neuen Modus **16ch Rate/2** als altes
+  32-Kanal-Format interpretieren und falsche Kanalwerte ausgeben. Diese
+  Kombination nicht verwenden.
+- Beim Upgrade von TX-Einstellungen der Version 8 mit aktivem Schalter werden
+  gespeicherte Full-Resolution-Modelle mit Modus 1 auf **32ch Rate/4**
+  umgestellt, außer bei MAVLink. Version 8 speichert nicht, ob die Firmware
+  ein WM-Build war. Daher kann auch ein Standard-16-Kanal-Modell umgestellt
+  werden. Vor dem Betrieb den Modus jedes Modells prüfen. Eine Firmware,
+  die wieder Version 8 erwartet (auch ein Build ohne den Schalter), kann die
+  TX-Einstellungen zurücksetzen.
+- `WMFILTER32` glättet am Empfänger die WM-Full-Resolution-Modi (8, 12 und
+  32 Kanäle). `WMFILTER32W` gewichtet den neuen Wert
   in Tausendsteln: `500` mischt alten und neuen Wert je zur Hälfte. Kleinere
   Werte glätten stärker, reagieren aber langsamer.
 - Der serielle CRSF-Ausgang sendet standardmäßig nur `0x16` (CH1–16).
-  `WMCRSF_NO_HIGH_CHANNELS` entfernen, um zusätzlich `0x26` (CH17–32)
-  auszugeben. Mit `WMCRSF_CH_OUT_CONCAT` folgen beide Frames direkt
+  `WMCRSF_NO_HIGH_CHANNELS` entfernen, um zusätzlich `0x26` auszugeben,
+  wenn CH17–32 verfügbar sind. Mit `WMCRSF_CH_OUT_CONCAT` folgen beide Frames direkt
   aufeinander, ohne die Option wechseln sich die Kanalblöcke ab. Das
   angeschlossene Gerät muss `0x26` verstehen.
 - **SUMD** in einem WM-RX-Build verwendet SUMD V3. `WMSUMDV3_SWAP` legt

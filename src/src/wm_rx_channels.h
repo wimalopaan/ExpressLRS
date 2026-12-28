@@ -42,7 +42,11 @@ static inline uint32_t appendExtendedChannels(uint32_t channels, const uint32_t 
 #endif
     (void)bridge;
 #if defined(WMEXTENSION) && defined(WMCRSF_CHAN_EXT)
-    if (OtaIsFullRes && OtaSwitchModeCurrent == smHybridOr16ch)
+    if (OtaNumChannels > CRSF_NUM_CHANNELS
+#if defined(WMESPNOW) && defined(WMESPNOW_SLAVE)
+        || isEspNowSlaveMode()
+#endif
+    )
     {
         for (uint8_t ch = CRSF_NUM_CHANNELS; ch < CRSF_NUM_CHANNELS + CRSF_EXTRA_CHANNELS; ++ch)
         {

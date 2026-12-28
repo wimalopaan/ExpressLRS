@@ -1,6 +1,7 @@
 #include "SerialRelay.h"
 
 #include "OTA.h"
+#include "../wm_rx_channels.h"
 #include "common.h"
 #include "device.h"
 #include "msp2crsf.h"
@@ -51,7 +52,7 @@ void SerialRelay::sendRCFrame_part(uint32_t *channelData, const bool isHigh)
     PackedRCdataOut.ch13 = channelData[13 + offset];
 
            // In 16ch mode, do not output RSSI/LQ on channels
-    if (WmRxOutput::bridgeActive() || (OtaIsFullRes && OtaSwitchModeCurrent == smHybridOr16ch))
+    if (isHigh || WmRxOutput::bridgeActive() || OtaNumChannels > 12)
     {
         PackedRCdataOut.ch14 = channelData[14 + offset];
         PackedRCdataOut.ch15 = channelData[15 + offset];
@@ -87,7 +88,8 @@ uint32_t SerialRelay::sendRCFrame(bool frameAvailable, bool frameMissed, uint32_
         return DURATION_IMMEDIATELY;
 
     sendRCFrame_part(channelData, false);
-    sendRCFrame_part(channelData, true);
+    if (WmRxChannels::appendExtendedChannels(0, channelData, WmRxOutput::bridgeActive()))
+        sendRCFrame_part(channelData, true);
     return DURATION_IMMEDIATELY;
 }
 #else
@@ -96,6 +98,8 @@ uint32_t SerialRelay::sendRCFrame(bool frameAvailable, bool frameMissed, uint32_
     if (!frameAvailable)
         return DURATION_IMMEDIATELY;
 
+    const bool haveHighChannels = WmRxChannels::appendExtendedChannels(0, channelData, WmRxOutput::bridgeActive());
+    sendHighChannels &= haveHighChannels;
     const uint8_t offset = sendHighChannels ? 16 : 0;
     crsf_channels_s PackedRCdataOut {};
     PackedRCdataOut.ch0 = channelData[0 + offset];
@@ -114,7 +118,7 @@ uint32_t SerialRelay::sendRCFrame(bool frameAvailable, bool frameMissed, uint32_
     PackedRCdataOut.ch13 = channelData[13 + offset];
 
            // In 16ch mode, do not output RSSI/LQ on channels
-    if (WmRxOutput::bridgeActive() || (OtaIsFullRes && OtaSwitchModeCurrent == smHybridOr16ch))
+    if (sendHighChannels || WmRxOutput::bridgeActive() || OtaNumChannels > 12)
     {
         PackedRCdataOut.ch14 = channelData[14 + offset];
         PackedRCdataOut.ch15 = channelData[15 + offset];
@@ -173,7 +177,7 @@ uint32_t SerialRelay::sendRCFrame(bool frameAvailable, bool frameMissed, uint32_
     PackedRCdataOut.ch13 = channelData[13];
 
     // In 16ch mode, do not output RSSI/LQ on channels
-    if (WmRxOutput::bridgeActive() || (OtaIsFullRes && OtaSwitchModeCurrent == smHybridOr16ch))
+    if (WmRxOutput::bridgeActive() || OtaNumChannels > 12)
     {
         PackedRCdataOut.ch14 = channelData[14];
         PackedRCdataOut.ch15 = channelData[15];

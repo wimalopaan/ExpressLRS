@@ -177,7 +177,29 @@ typedef struct {
     };
 } PACKED OTA_Packet_s;
 
-enum OtaSwitchMode_e { smWideOr8ch = 0, smHybridOr16ch = 1, sm12ch = 2 };
+enum OtaSwitchMode_e {
+    smWideOr8ch = 0,
+    smHybridOr16ch = 1,
+    sm12ch = 2,
+#if defined(WMEXTENSION) && defined(WMCRSF_CHAN_EXT)
+    sm32chRate4 = 3,
+#endif
+};
+
+inline constexpr uint8_t OtaSyncSwitchMode(const OTA_Sync_s &sync)
+{
+    return sync.switchEncMode | (sync.switchEncMode12 << 1);
+}
+
+inline constexpr bool OtaSwitchModeSupported(uint8_t mode, uint8_t packetSize)
+{
+    return mode <= smHybridOr16ch ||
+        (packetSize == OTA8_PACKET_SIZE && (mode == sm12ch
+#if defined(WMEXTENSION) && defined(WMCRSF_CHAN_EXT)
+                                           || mode == sm32chRate4
+#endif
+        ));
+}
 
 extern uint8_t UID[UID_LEN];
 extern elrsLinkStatistics_t linkStats;
@@ -214,7 +236,7 @@ void OtaSetFullResNextChannelSet(bool next);
 #if defined(TARGET_RX) || defined(UNIT_TEST)
 typedef bool (*UnpackChannelData_t)(OTA_Packet_s const * const otaPktPtr, uint32_t *channelData);
 extern UnpackChannelData_t OtaUnpackChannelData;
-void OtaResetChannelDataComplete();
+void ICACHE_RAM_ATTR OtaResetChannelDataComplete();
 bool OtaIsChannelDataComplete(uint32_t const *channelData);
 // True if the current packet mode carries this 0-based channel
 bool OtaIsChannelInCurrentMode(uint8_t channel);

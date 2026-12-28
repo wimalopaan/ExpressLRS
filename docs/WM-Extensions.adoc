@@ -382,15 +382,30 @@ installations, use the combined ELRS build above if preferred.
 
 === 32 channels, SUMD V3, SBUS, and PWM
 
-- `WMCRSF_CHAN_EXT` adds **32ch Rate/4** on the transmitter. Channel groups
-  are sent in sequence, so each channel is updated only every fourth RF
-  packet. The transmitter and receiver must both support the WM extension.
-  This mode does not increase the 16 RC channels carried by ESP-NOW.
-- `WMFILTER32` smooths channel values on the receiver. `WMFILTER32W` is the
+- With `WMCRSF_CHAN_EXT` enabled on both transmitter and receiver, select a
+  Full Resolution packet rate and then **Switch Mode → 32ch Rate/4** in the TX
+  Lua script for the current model. Change the mode with the receiver off.
+  Each channel is sent once every four RC packets. **16ch Rate/2** remains a
+  separate option, including for MAVLink. Standard packet rates offer only
+  **Wide** and **Hybrid**. Master/slave ESP-NOW forwarding of RF channels is
+  still limited to the first 16.
+- *Update both ends before use.* The new 32-channel mode marks its SYNC and RC
+  packets with a different CRC seed; legacy receivers cannot use it. In the
+  opposite direction, older WM receivers built with `WMCRSF_CHAN_EXT` can
+  mistake the new **16ch Rate/2** packets for their old 32-channel format and
+  output incorrect channel values. Do not use that combination.
+- When upgrading TX settings from version 8 with the flag enabled, saved
+  Full Resolution models using mode 1 are moved to **32ch Rate/4**, except
+  MAVLink models. Version 8 did not record whether the firmware was a WM
+  build, so a standard 16-channel model may be moved too. Check the mode for
+  each model before operating it. Installing firmware that expects version 8
+  again, including a build without the flag, can reset TX settings.
+- `WMFILTER32` smooths the WM Full Resolution modes (8, 12, and 32 channels)
+  on the receiver. `WMFILTER32W` is the
   weight of new samples in thousandths: `500` weighs the old and new values
   equally. Lower values are smoother but respond more slowly.
 - The CRSF serial output sends only `0x16` (CH1–16) by default. Remove
-  `WMCRSF_NO_HIGH_CHANNELS` to also send `0x26` (CH17–32). With
+  `WMCRSF_NO_HIGH_CHANNELS` to also send `0x26` when CH17–32 are available. With
   `WMCRSF_CH_OUT_CONCAT`, both frames are sent back-to-back; without it,
   the channel blocks alternate. The connected device must understand `0x26`.
 - **SUMD** on a WM receiver uses SUMD V3. `WMSUMDV3_SWAP` puts CH17–32 in
