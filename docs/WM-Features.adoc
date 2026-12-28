@@ -1,0 +1,30 @@
+= WM-Version und Featuremaske
+:lang: de
+:toc:
+
+Die CRSF-Menüs der WM-TX- und WM-RX-Firmware zeigen beim jeweiligen Gerät
+`WM Version` und `WM Features`. Die WM-Version beginnt bei `3`. Sie wird bei
+inkompatiblen Änderungen des WM-OTA-Formats erhöht; sie ersetzt weder die
+ExpressLRS-OTA-Version noch die separate ESP-NOW-Protokollversion.
+
+Die Featuremaske ist ein vorzeichenloser 32-Bit-Wert mit acht Hexstellen.
+Die verbindliche Bitzuordnung steht in
+link:../src/include/WmFeatures.h[`src/include/WmFeatures.h`].
+Einmal vergebene Bits werden nicht umnummeriert oder wiederverwendet.
+
+Zum Dekodieren link:wm-features.html[`wm-features.html`] herunterladen und
+lokal im Browser öffnen. Die Seite funktioniert ohne Internet. Bei GitHub
+wird die HTML-Datei normalerweise als Quelltext angezeigt, nicht ausgeführt.
+
+Die Bits beschreiben die für das jeweilige Target einkompilierten WM-Funktionen
+einschließlich ihrer Build-Abhängigkeiten. Sie zeigen weder den gewählten
+Laufzeitmodus noch vorhandene Pins, angeschlossene Geräte oder veränderliche
+Einstellungen. TX- und RX-Masken dürfen sich daher unterscheiden.
+Beispielsweise wird `WMCRSF_CH_OUT_CONCAT` nicht gesetzt, wenn die Ausgabe der
+hohen Kanäle durch `WMCRSF_NO_HIGH_CHANNELS` unterdrückt wird. Numerische Werte
+wie Filtergewicht oder Funkkanal sind nicht Bestandteil der Maske.
+`WMIOTLC59108` ist lediglich ein Build-Datei-Platzhalter und hat kein Featurebit.
+
+Die Anzeige ist eine Diagnosehilfe und führt keinen Versionsvergleich und keine
+Kompatibilitätssperre durch. Gleiche Masken oder Versionen garantieren für sich
+allein keine Verbindungskompatibilität.

@@ -13,6 +13,9 @@
 #include "rxtx_intf.h"
 #include "logging.h"
 #include "WmRxParameters.h"
+#if defined(WMEXTENSION)
+#include "WmFeatureInfo.h"
+#endif
 
 #define RX_HAS_SERIAL1 (GPIO_PIN_SERIAL1_TX != UNDEF_PIN || OPT_HAS_SERVO_OUTPUT)
 #if defined(HAS_SERIAL3)
@@ -673,6 +676,11 @@ void RXEndpoint::registerParameters()
     registerParameter(&luaModelNumber);
   }
   registerParameter(&luaELRSversion);
+#if defined(WMEXTENSION)
+  static WmFeatureInfo wmInfo(WmFeatures::Mask);
+  registerParameter(&wmInfo.version);
+  registerParameter(&wmInfo.features);
+#endif
 }
 
 static void updateBindModeLabel()

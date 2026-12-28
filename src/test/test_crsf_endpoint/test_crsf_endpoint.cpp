@@ -3,6 +3,7 @@
 #include "unity.h"
 
 #include "CRSFRouter.h"
+#include "WmFeatureInfo.h"
 #include "crsf_protocol.h" // For CRSF types and constants
 
 // --- Mock CRSFConnector ---
@@ -470,6 +471,19 @@ void test_Parameter_Read_Info()
     ASSERT_ENTRY_DATA(testInfoParam, entry, 'a', 'b', 'c', 0);
 }
 
+void test_WmFeatureInfoIsReadableViaCrsf()
+{
+    WmFeatureInfo info(0x80000903u);
+    testEndpoint->registerParameter(&info.version);
+    testEndpoint->registerParameter(&info.features);
+    const uint8_t *entry = readParam(&info.version.common);
+    TEST_ASSERT_EQUAL_UINT8(CRSF_INFO, entry[3]);
+    TEST_ASSERT_EQUAL_STRING("3", (const char *)entryData(&info.version.common, entry));
+    entry = readParam(&info.features.common);
+    TEST_ASSERT_EQUAL_UINT8(CRSF_INFO, entry[3]);
+    TEST_ASSERT_EQUAL_STRING("0x80000903", (const char *)entryData(&info.features.common, entry));
+}
+
 void test_Parameter_Read_Command()
 {
     registerTestParam(&testCommandParam.common, CRSF_COMMAND);
@@ -596,6 +610,11 @@ void wmTxAnalogMenuKeepsOrderAndCallbacks();
 void wmTxI2cStatusMenuReportsConfiguredDevices();
 void wmTxChannelsWithoutAnalogKeepAllChannels();
 void wmWifiCommandRequiresTrustedFreshDisarmAndConfirmation();
+void wmFeatureMaskReportsTxCapabilities();
+void wmFeatureMaskReportsRxCapabilities();
+void wmFeatureMaskReportsRxMasterCapabilities();
+void wmFeatureMaskReportsTxRelay();
+void wmFeatureMaskIsEmptyWithoutExtensions();
 #if defined(WMESPNOW)
 void wmWifiCommandUsesOnlySelectedWirelessInput();
 #endif
@@ -619,6 +638,7 @@ int main()
     RUN_TEST(test_Parameter_Read_Int16_IsBigEndian);
     RUN_TEST(test_Parameter_Read_TextSelection);
     RUN_TEST(test_Parameter_Read_Info);
+    RUN_TEST(test_WmFeatureInfoIsReadableViaCrsf);
     RUN_TEST(test_Parameter_Read_Command);
     RUN_TEST(test_Parameter_Read_FolderListsItsChildren);
     RUN_TEST(test_Parameter_Read_HiddenSetsFlagAndKeepsLayout);
@@ -644,6 +664,11 @@ int main()
     RUN_TEST(wmTxI2cStatusMenuReportsConfiguredDevices);
     RUN_TEST(wmTxChannelsWithoutAnalogKeepAllChannels);
     RUN_TEST(wmWifiCommandRequiresTrustedFreshDisarmAndConfirmation);
+    RUN_TEST(wmFeatureMaskReportsTxCapabilities);
+    RUN_TEST(wmFeatureMaskReportsRxCapabilities);
+    RUN_TEST(wmFeatureMaskReportsRxMasterCapabilities);
+    RUN_TEST(wmFeatureMaskReportsTxRelay);
+    RUN_TEST(wmFeatureMaskIsEmptyWithoutExtensions);
 #if defined(WMESPNOW)
     RUN_TEST(wmWifiCommandUsesOnlySelectedWirelessInput);
 #endif

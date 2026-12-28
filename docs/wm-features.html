@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WM-Featuremaske dekodieren</title>
+  <style>
+    body { font-family: sans-serif; max-width: 62rem; margin: 2rem auto; padding: 0 1rem; }
+    input { font: inherit; font-family: monospace; padding: .3rem; }
+    table { border-collapse: collapse; width: 100%; }
+    th, td { padding: .4rem; border-bottom: 1px solid #bbb; text-align: left; }
+    code { overflow-wrap: anywhere; }
+    .active { font-weight: bold; }
+    #error { color: #a00; }
+  </style>
+</head>
+<body>
+  <h1>WM-Featuremaske dekodieren</h1>
+  <p>Den Wert aus dem CRSF-Menü des jeweiligen TX oder RX eingeben. Die Maske
+    beschreibt Build-Funktionen, nicht den aktuellen Betriebszustand.</p>
+  <label for="mask">Featuremaske (hexadezimal)</label>
+  <input id="mask" value="0x00000903" autocomplete="off" spellcheck="false">
+  <p id="error" role="alert"></p>
+  <p id="unknown"></p>
+  <table>
+    <thead><tr><th>Bit</th><th>Feature</th><th>Bedeutung</th><th>Gesetzt</th></tr></thead>
+    <tbody id="features"></tbody>
+  </table>
+  <script>
+    // Must match src/include/WmFeatures.h; test/test_wm_features.py checks the mapping.
+    const FEATURES = [
+      [0, "WMEXTENSION", "WM-Basis"],
+      [1, "WMCRSF_CHAN_EXT", "Erweiterte CRSF-Kanäle"],
+      [2, "WMCRSF_CH_OUT_CONCAT", "CRSF-Kanalframes zusammen ausgeben"],
+      [3, "WMCRSF_NO_HIGH_CHANNELS", "Hohe CRSF-Kanäle nicht seriell ausgeben"],
+      [4, "WMSUMDV3_SWAP", "SUMD-V3-Kanalgruppen tauschen"],
+      [5, "WMSUMDV3_SWITCH", "SUMD-V3-Schalter"],
+      [6, "WMRGBLED_SWITCH", "RGB-LED-Schalter"],
+      [7, "WMFILTER32", "Filter für erweiterte Kanäle"],
+      [8, "WMESCAPE32", "ESCape32"],
+      [9, "WMESCAPE32_USE_SIMULTANEOUSLY", "Gleichzeitige ESCape32-Ports"],
+      [10, "WMMULTISWITCH", "Lokaler Multiswitch"],
+      [11, "WMESPNOW", "ESP-NOW"],
+      [12, "WMESPNOW_SLAVE", "ESP-NOW-Slave"],
+      [13, "WMESPNOW_BRIDGE", "ESP-NOW-Bridge"],
+      [14, "WMESPNOW_TELEMETRY_BROADCAST", "ESP-NOW-Telemetrie-Broadcast"],
+      [15, "WMRELAY", "TX-Relay"],
+      [16, "WMRXTX_ANALOG", "Lokale analoge TX-Eingänge"],
+      [17, "WMI2C_ADS1015", "ADS1015-Eingänge"],
+      [18, "WMI2C_PCAL8", "PCAL8-Eingänge"]
+    ];
+
+    const input = document.getElementById("mask");
+    const error = document.getElementById("error");
+    const unknown = document.getElementById("unknown");
+    const table = document.getElementById("features");
+    const knownMask = FEATURES.reduce((mask, feature) => (mask | (2 ** feature[0])) >>> 0, 0);
+
+    function decode() {
+      const text = input.value.trim();
+      table.textContent = "";
+      unknown.textContent = "";
+      if (!/^(?:0x)?[0-9a-f]{1,8}$/i.test(text)) {
+        error.textContent = "Bitte einen Hexwert mit höchstens acht Stellen eingeben.";
+        return;
+      }
+      error.textContent = "";
+      const value = Number.parseInt(text.replace(/^0x/i, ""), 16) >>> 0;
+      const extra = (value & ~knownMask) >>> 0;
+      unknown.textContent = "Unbekannte oder reservierte Bits: 0x" + extra.toString(16).toUpperCase().padStart(8, "0");
+      for (const [bit, name, description] of FEATURES) {
+        const row = document.createElement("tr");
+        const active = (value & (2 ** bit)) !== 0;
+        if (active) row.className = "active";
+        for (const text of [String(bit), name, description, active ? "Ja" : "Nein"]) {
+          const cell = document.createElement("td");
+          cell.textContent = text;
+          row.appendChild(cell);
+        }
+        table.appendChild(row);
+      }
+    }
+
+    input.addEventListener("input", decode);
+    decode();
+  </script>
+</body>
+</html>

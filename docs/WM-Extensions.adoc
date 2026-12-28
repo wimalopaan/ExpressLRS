@@ -11,6 +11,9 @@ Most build profiles in the fork inherit the defaults in
 link:../src/platformio.ini[`src/platformio.ini`]. Custom build flags can override
 the defaults below.
 
+The WM version and CRSF feature mask are described in
+link:WM-Features.adoc[WM version and feature mask] (German).
+
 [cols="3,1,5",options="header"]
 |===
 | Build option | Default | Function

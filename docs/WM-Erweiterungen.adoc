@@ -12,6 +12,9 @@ WM-Basis ein. Die meisten Profile des Forks binden die Vorgaben aus
 link:../src/platformio.ini[`src/platformio.ini`] ein. Die Tabelle beschreibt den
 Stand dieser Vorgaben; eigene Build-Flags können davon abweichen.
 
+Die WM-Version und Featuremaske im CRSF-Menü sind in
+link:WM-Features.adoc[WM-Version und Featuremaske] beschrieben.
+
 [cols="3,1,5",options="header"]
 |===
 | Build-Option | Vorgabe | Funktion

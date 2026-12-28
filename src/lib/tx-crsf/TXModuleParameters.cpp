@@ -11,6 +11,9 @@
 #include "helpers.h"
 #include "deferred.h"
 #include "msptypes.h"
+#if defined(WMEXTENSION)
+#include "WmFeatureInfo.h"
+#endif
 
 #define STR_LUA_ALLAUX         "AUX1;AUX2;AUX3;AUX4;AUX5;AUX6;AUX7;AUX8;AUX9;AUX10;AUX11;AUX12"
 #define STR_LUA_ALLAUX_UPDOWN  "AUX1" LUASYM_ARROW_UP ";AUX1" LUASYM_ARROW_DN ";AUX2" LUASYM_ARROW_UP ";AUX2" LUASYM_ARROW_DN \
@@ -1001,6 +1004,11 @@ void TXModuleEndpoint::registerParameters()
 #endif
   
   registerParameter(&luaELRSversion);
+#if defined(WMEXTENSION)
+  static WmFeatureInfo wmInfo(WmFeatures::Mask);
+  registerParameter(&wmInfo.version);
+  registerParameter(&wmInfo.features);
+#endif
 }
 
 void TXModuleEndpoint::updateParameters()
