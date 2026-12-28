@@ -5,6 +5,7 @@
 #include "SerialIO.h"
 #include "common.h"
 #include "esp_crc.h"
+#include <array>
 #include <atomic>
 #include <mutex>
 #include "Span.h"

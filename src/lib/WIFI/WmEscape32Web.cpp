@@ -4,6 +4,7 @@
 #include <ESPAsyncWebServer.h>
 #include "common.h"
 #include "logging.h"
+#include "../../src/rx-serial/Escape32FirmwareBuffer.h"
 #include "../../src/rx-serial/SerialESCape32.h"
 
 FirmwareBuffer *firmwareBuffer = nullptr;

@@ -5,6 +5,8 @@
 
 #if defined(WMEXTENSION) && defined(WMESCAPE32) && defined(PLATFORM_ESP32) && defined(TARGET_RX)
 
+#include "Escape32FirmwareBuffer.h"
+
 volatile bool reconfigureSerials = false;
 
 extern std::array<SerialEventFlags, 2> serial_events;
