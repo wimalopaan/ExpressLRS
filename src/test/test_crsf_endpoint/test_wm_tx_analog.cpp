@@ -211,6 +211,22 @@ void wmTxI2cSwitchEncodesSet4AndSet4m()
     TEST_ASSERT_EQUAL_UINT8_ARRAY(set4m, payload, sizeof(set4m));
 }
 
+void wmTxI2cSwitchSplitsPositionsAndFallback()
+{
+    using namespace WmI2cInputs;
+    for (uint8_t value = 0; value <= 2; ++value)
+        TEST_ASSERT_EQUAL_UINT16(value, switchOutputValue(value, WmInputConfig::SingleOutput));
+    TEST_ASSERT_EQUAL_UINT16(0, switchOutputValue(0, WmInputConfig::TwoOutputs));
+    TEST_ASSERT_EQUAL_UINT16(1, switchOutputValue(1, WmInputConfig::TwoOutputs));
+    TEST_ASSERT_EQUAL_UINT16(4, switchOutputValue(2, WmInputConfig::TwoOutputs));
+    Sample sample;
+    TEST_ASSERT_EQUAL_UINT16(0, switchOutputValue(switchValue(sample, 0, 50), WmInputConfig::TwoOutputs));
+    TEST_ASSERT_EQUAL_UINT16(4, switchOutputValue(switchValue(sample, 2, 50), WmInputConfig::TwoOutputs));
+    sample.update(1, 50);
+    TEST_ASSERT_EQUAL_UINT16(1, switchOutputValue(switchValue(sample, 2, 50), WmInputConfig::TwoOutputs));
+    TEST_ASSERT_EQUAL_UINT16(4, switchOutputValue(switchValue(sample, 2, 500), WmInputConfig::TwoOutputs));
+}
+
 void createPcalSwitchTestFrame(CRSFRouter &router, uint8_t *bytes, uint8_t count)
 {
     const WmI2cInputs::SwitchGroup groups[] = {{0, 1}, {1, 2}};

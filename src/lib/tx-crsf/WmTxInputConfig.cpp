@@ -31,6 +31,7 @@ int8Parameter switchAddress = {{"PCAL Address", CRSF_UINT8}, 32, 0, 127, ""};
 int8Parameter switchPin = {{"PCAL Input", CRSF_UINT8}, 0, 0, 7, ""};
 int8Parameter switchGroup = {{"MultiSwitch Address", CRSF_UINT8}, 1, 0, 255, ""};
 int8Parameter switchSlot = {{"Output", CRSF_UINT8}, 1, 1, 8, ""};
+selectionParameter switchMode = {{"Output mode", CRSF_TEXT_SELECTION}, 0, "One output;Two outputs", ""};
 int8Parameter switchFallback = {{"Fallback", CRSF_UINT8}, 0, 0, 2, ""};
 commandParameter switchAdd = {{"Add entry", CRSF_COMMAND}, lcsIdle, ""};
 commandParameter switchDelete = {{"Delete entry", CRSF_COMMAND}, lcsIdle, ""};
@@ -72,6 +73,7 @@ void refreshSetup()
     switchPin.properties.u.value = s.input;
     switchGroup.properties.u.value = s.group;
     switchSlot.properties.u.value = s.slot + 1;
+    switchMode.value = s.mode;
     switchFallback.properties.u.value = s.fallback;
 #endif
     busSda.properties.s.value = config.sda;
@@ -98,7 +100,9 @@ SwitchInput newSwitch(const Config &config)
         {
             bool used = false;
             for (uint8_t i = 0; i < config.switchCount; ++i)
-                used |= config.switches[i].group == (g & 0xff) && config.switches[i].slot == slot;
+                used |= config.switches[i].group == (g & 0xff) &&
+                        (switchSlotMask(config.switches[i].slot, config.switches[i].mode) &
+                         switchSlotMask(slot, SingleOutput));
             if (!used)
                 return {32, 0, int16_t(g & 0xff), slot, 0};
         }
@@ -251,6 +255,10 @@ void TXModuleEndpoint::registerWmInputConfigParameters(uint8_t parent)
     }, switchFolder.common.id);
     registerParameter(&switchSlot, [](propertiesCommon *, int32_t arg) {
         if (auto *entry = selectedSwitch()) { entry->slot = arg - 1; markDirty(Switch); refreshSetup(); }
+    }, switchFolder.common.id);
+    registerParameter(&switchMode, [](propertiesCommon *, int32_t arg) {
+        if (arg < SingleOutput || arg > TwoOutputs) return;
+        if (auto *entry = selectedSwitch()) { entry->mode = arg; markDirty(Switch); refreshSetup(); }
     }, switchFolder.common.id);
     registerParameter(&switchFallback, [](propertiesCommon *, int32_t arg) {
         if (auto *entry = selectedSwitch()) { entry->fallback = arg; markDirty(Switch); refreshSetup(); }

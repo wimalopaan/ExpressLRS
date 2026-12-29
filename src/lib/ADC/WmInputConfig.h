@@ -21,7 +21,33 @@ struct SwitchInput
     int16_t group;
     int16_t slot;
     int16_t fallback;
+    int16_t mode;
 };
+
+enum SwitchMode : int16_t { SingleOutput = 0, TwoOutputs = 1 };
+
+// The mode uses bit 2 of the stored fallback so older firmware rejects split entries.
+inline bool decodeSwitchFallback(int encoded, int16_t &fallback, int16_t &mode)
+{
+    if (encoded < 0 || encoded > 6 || (encoded & 3) > 2)
+        return false;
+    fallback = encoded & 3;
+    mode = encoded >> 2;
+    return true;
+}
+
+inline int16_t encodeSwitchFallback(int fallback, int mode)
+{
+    return fallback | (mode << 2);
+}
+
+inline uint16_t switchSlotMask(int slot, int mode)
+{
+    if (slot < 0 || slot > 7 || mode < SingleOutput || mode > TwoOutputs ||
+        (mode == TwoOutputs && slot == 7))
+        return 0;
+    return uint16_t((mode == TwoOutputs ? 0x0fU : 0x03U) << (2 * slot));
+}
 
 struct Config
 {
@@ -89,8 +115,10 @@ const char *validate(const Config &config, ValidPin validPin, ReservedPin reserv
     for (uint8_t i = 0; i < config.switchCount; ++i)
     {
         const auto &entry = config.switches[i];
+        if (entry.mode == TwoOutputs && entry.slot == 7)
+            return "Two outputs need 1-7";
         if (!pcalAddress(entry.address) || entry.input < 0 || entry.input > 7 ||
-            entry.group < 0 || entry.group > 255 || entry.slot < 0 || entry.slot > 7 ||
+            entry.group < 0 || entry.group > 255 || !switchSlotMask(entry.slot, entry.mode) ||
             entry.fallback < 0 || entry.fallback > 2)
             return "Invalid PCAL input";
         bool seenDevice = false;
@@ -100,7 +128,8 @@ const char *validate(const Config &config, ValidPin validPin, ReservedPin reserv
             const auto &other = config.switches[j];
             seenDevice |= other.address == entry.address;
             seenGroup |= other.group == entry.group;
-            if (other.group == entry.group && other.slot == entry.slot)
+            if (other.group == entry.group &&
+                (switchSlotMask(other.slot, other.mode) & switchSlotMask(entry.slot, entry.mode)))
                 return "Duplicate group/slot";
         }
         devices += !seenDevice;

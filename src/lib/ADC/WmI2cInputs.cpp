@@ -241,6 +241,7 @@ struct SwitchSource
     uint8_t shift;
     uint8_t fallback;
     uint8_t pin;
+    uint8_t mode;
 };
 struct GroupMapping
 {
@@ -262,9 +263,12 @@ void loadSwitches()
     for (int i = 0; i + 4 < fields && switchSourceCount < sizeof(switchSources) / sizeof(switchSources[0]); i += 5)
     {
         const int address = entries[i], input = entries[i + 1], groupAddress = entries[i + 2],
-            slot = entries[i + 3], fallback = entries[i + 4];
+            slot = entries[i + 3];
+        int16_t fallback, mode;
         if (!isPcal8Address(address) || input < 0 || input >= 8 ||
-            groupAddress < 0 || groupAddress > 255 || slot < 0 || slot >= 8 || fallback < 0 || fallback > 2)
+            groupAddress < 0 || groupAddress > 255 ||
+            !WmInputConfig::decodeSwitchFallback(entries[i + 4], fallback, mode) ||
+            !WmInputConfig::switchSlotMask(slot, mode))
         {
             ERRLN("WM I2C: invalid PCAL entry %d", i / 5);
             continue;
@@ -280,7 +284,8 @@ void loadSwitches()
         uint8_t g = 0;
         while (g < groupCount && groups[g].address != groupAddress)
             ++g;
-        if (g == maxGroups || (groups[g].occupied & (3U << (2 * slot))))
+        const uint16_t slotMask = WmInputConfig::switchSlotMask(slot, mode);
+        if (g == maxGroups || (groups[g].occupied & slotMask))
         {
             ERRLN("WM I2C: duplicate MultiSwitch slot or too many groups in entry %d", i / 5);
             continue;
@@ -290,11 +295,12 @@ void loadSwitches()
             groups[g].address = groupAddress;
             ++groupCount;
         }
-        groups[g].occupied |= 3U << (2 * slot);
+        groups[g].occupied |= slotMask;
         auto &dev = pcal[chip];
         dev.address = address;
         dev.mask |= 1U << input;
-        switchSources[switchSourceCount++] = {&dev.inputs[input], g, uint8_t(2 * slot), uint8_t(fallback), uint8_t(input)};
+        switchSources[switchSourceCount++] = {&dev.inputs[input], g, uint8_t(2 * slot),
+                                              uint8_t(fallback), uint8_t(input), uint8_t(mode)};
     }
     enabled |= switchSourceCount != 0;
 }
@@ -318,7 +324,8 @@ void sendSwitches(uint32_t now)
     {
         const auto &source = switchSources[i];
         const auto &sample = source.input->sample;
-        snapshot[source.group].word |= switchValue(sample, source.fallback, now) << source.shift;
+        snapshot[source.group].word |= switchOutputValue(switchValue(sample, source.fallback, now),
+                                                         source.mode) << source.shift;
     }
     bool changed = !sent || now - lastSend >= switchRefreshMs;
     for (uint8_t i = 0; i < groupCount; ++i)

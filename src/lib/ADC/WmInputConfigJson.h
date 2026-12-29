@@ -55,8 +55,13 @@ inline bool load(JsonDocument &doc, Config &config)
     for (uint8_t i = 0; i < result.adsCount; ++i)
         result.ads[i] = {ads[i * 3], ads[i * 3 + 1], ads[i * 3 + 2]};
     for (uint8_t i = 0; i < result.switchCount; ++i)
+    {
+        int16_t fallback, mode;
+        if (!decodeSwitchFallback(switches[i * 5 + 4], fallback, mode))
+            return false;
         result.switches[i] = {switches[i * 5], switches[i * 5 + 1], switches[i * 5 + 2],
-                              switches[i * 5 + 3], switches[i * 5 + 4]};
+                              switches[i * 5 + 3], fallback, mode};
+    }
     config = result;
     return true;
 }
@@ -99,7 +104,7 @@ inline bool merge(JsonDocument &doc, const Config &config, uint8_t dirty)
             array.add(entry.input);
             array.add(entry.group);
             array.add(entry.slot);
-            array.add(entry.fallback);
+            array.add(encodeSwitchFallback(entry.fallback, entry.mode));
         }
     }
     return !doc.overflowed();

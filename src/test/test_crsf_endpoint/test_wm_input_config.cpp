@@ -382,3 +382,66 @@ void wmInputConfigPcalOutputUsesOneBasedDisplay()
     TEST_ASSERT_EQUAL_INT16(0, config.switches[0].slot);
     TEST_ASSERT_EQUAL_UINT8(1, field->properties.u.value);
 }
+
+void wmInputConfigSplitOutputsValidateAndPersist()
+{
+    using namespace WmInputConfig;
+    JsonDocument doc;
+    TEST_ASSERT_FALSE(bool(deserializeJson(doc,
+        "{\"i2c_sda\":4,\"i2c_scl\":5,\"i2c_switch\":[32,0,1,0,2]}")));
+    Config c{};
+    TEST_ASSERT_TRUE(load(doc, c));
+    TEST_ASSERT_EQUAL_INT(SingleOutput, c.switches[0].mode);
+    auto validPin = [](int pin, bool) { return pin >= 0 && pin <= 33; };
+    auto reservedPin = [](int, bool) { return false; };
+    c.switches[0].mode = TwoOutputs;
+    TEST_ASSERT_NULL(validate(c, validPin, reservedPin));
+    TEST_ASSERT_TRUE(merge(doc, c, Switch));
+    TEST_ASSERT_EQUAL_INT(6, doc["i2c_switch"][4].as<int>());
+    Config loaded{};
+    TEST_ASSERT_TRUE(load(doc, loaded));
+    TEST_ASSERT_EQUAL_INT(TwoOutputs, loaded.switches[0].mode);
+    TEST_ASSERT_EQUAL_INT(2, loaded.switches[0].fallback);
+
+    c.switchCount = 2;
+    c.switches[1] = {32, 1, 1, 1, 0, SingleOutput};
+    TEST_ASSERT_EQUAL_STRING("Duplicate group/slot", validate(c, validPin, reservedPin));
+    c.switches[1].slot = 2;
+    TEST_ASSERT_NULL(validate(c, validPin, reservedPin));
+    c.switches[1] = {32, 1, 1, 0, 0, TwoOutputs};
+    c.switches[0].mode = SingleOutput;
+    c.switches[0].slot = 1;
+    TEST_ASSERT_EQUAL_STRING("Duplicate group/slot", validate(c, validPin, reservedPin));
+    c.switchCount = 1;
+    c.switches[0].mode = TwoOutputs;
+    c.switches[0].slot = 6;
+    TEST_ASSERT_NULL(validate(c, validPin, reservedPin));
+    c.switches[0].slot = 7;
+    TEST_ASSERT_EQUAL_STRING("Two outputs need 1-7", validate(c, validPin, reservedPin));
+    doc["i2c_switch"][4] = 3;
+    TEST_ASSERT_FALSE(load(doc, loaded));
+    doc["i2c_switch"][4] = 7;
+    TEST_ASSERT_FALSE(load(doc, loaded));
+}
+
+void wmInputConfigMenuSelectsSplitOutputs()
+{
+    WmInputMenuFixture menu;
+    menu.registerWmInputConfigParameters(99);
+    const uint8_t setup = menu.find("Input setup", 99).item->id;
+    const uint8_t pcal = menu.find("PCAL switches", setup).item->id;
+    auto &mode = menu.find("Output mode", pcal);
+    auto *field = reinterpret_cast<selectionParameter *>(mode.item);
+    TEST_ASSERT_EQUAL_STRING("One output;Two outputs", field->options);
+    TEST_ASSERT_EQUAL_UINT8(0, field->value);
+    mode.callback(mode.item, 1);
+    TEST_ASSERT_EQUAL_INT(WmInputConfig::TwoOutputs, config.switches[0].mode);
+    TEST_ASSERT_BITS_HIGH(WmInputConfig::Switch, changed);
+    auto &addSwitch = menu.find("Add entry", pcal);
+    addSwitch.callback(addSwitch.item, lcsClick);
+    TEST_ASSERT_EQUAL_INT16(2, config.switches[1].slot);
+    TEST_ASSERT_EQUAL_UINT8(0, field->value);
+    auto &entry = menu.find("Entry", pcal);
+    entry.callback(entry.item, 1);
+    TEST_ASSERT_EQUAL_UINT8(1, field->value);
+}

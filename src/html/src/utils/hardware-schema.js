@@ -804,7 +804,7 @@ const HARDWARE_SCHEMA = [
                 label: 'PCAL8 switch inputs',
                 type: 'array',
                 icon: 'input',
-                desc: 'Requires WMI2C_PCAL8. Comma-separated address, input, group, slot, fallback tuples; e.g. 32,0,1,0,0. Use decimal addresses, inputs and slots 0-7, groups 0-255 and fallback 0-2.'
+                desc: 'Requires WMI2C_PCAL8. Tuples: address, input, group, slot, encoded fallback; e.g. 32,0,1,0,0. Fallback 0-2 uses one output; 4-6 uses two consecutive outputs (fallback 0-2). Two-output slots are 0-6.'
             },
             {
                 id: 'misc_fan_en',

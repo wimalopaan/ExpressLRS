@@ -30,6 +30,13 @@ inline uint8_t switchValue(const Sample &sample, uint8_t fallback, uint32_t now)
     return sample.fresh(now) ? sample.value : fallback;
 }
 
+inline uint16_t switchOutputValue(uint8_t value, uint8_t mode)
+{
+    if (mode == WmInputConfig::TwoOutputs)
+        return value == 1 ? 1 : value == 2 ? 4 : 0;
+    return value;
+}
+
 inline void recordSwitchStatus(DeviceStatus &status, uint8_t pin, const Sample &sample,
                                uint8_t fallback, uint32_t now)
 {
