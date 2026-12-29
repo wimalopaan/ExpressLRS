@@ -509,7 +509,7 @@ void test_WmFeatureInfoIsReadableViaCrsf()
     testEndpoint->registerParameter(&info.features);
     const uint8_t *entry = readParam(&info.version.common);
     TEST_ASSERT_EQUAL_UINT8(CRSF_INFO, entry[3]);
-    TEST_ASSERT_EQUAL_STRING("3", (const char *)entryData(&info.version.common, entry));
+    TEST_ASSERT_EQUAL_STRING("4", (const char *)entryData(&info.version.common, entry));
     entry = readParam(&info.features.common);
     TEST_ASSERT_EQUAL_UINT8(CRSF_INFO, entry[3]);
     TEST_ASSERT_EQUAL_STRING("0x80000903", (const char *)entryData(&info.features.common, entry));

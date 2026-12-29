@@ -19,7 +19,7 @@ void wmFeatureMaskReportsTxCapabilities()
     TEST_ASSERT_EQUAL_HEX32(0x00076803u, WmFeatures::Mask);
     WmFeatureInfo info(WmFeatures::Mask);
     TEST_ASSERT_EQUAL_STRING("WM Version", info.version.common.name);
-    TEST_ASSERT_EQUAL_STRING("3", info.version.value);
+    TEST_ASSERT_EQUAL_STRING("4", info.version.value);
     TEST_ASSERT_EQUAL_STRING("WM Features", info.features.common.name);
     TEST_ASSERT_EQUAL_STRING("0x00076803", info.features.value);
 }

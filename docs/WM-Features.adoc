@@ -3,9 +3,10 @@
 :toc:
 
 Die CRSF-Menüs der WM-TX- und WM-RX-Firmware zeigen beim jeweiligen Gerät
-`WM Version` und `WM Features`. Die WM-Version beginnt bei `3`. Sie wird bei
-inkompatiblen Änderungen des WM-OTA-Formats erhöht; sie ersetzt weder die
-ExpressLRS-OTA-Version noch die separate ESP-NOW-Protokollversion.
+`WM Version` und `WM Features`. Die WM-Version beginnt bei `3` und kennzeichnet
+den WM-Firmwarestand. Ab Version `4` wird sie auch bei funktionalen Änderungen
+ohne Änderung des OTA-Formats erhöht. Sie ersetzt weder die ExpressLRS-OTA-Version
+noch die separate ESP-NOW-Protokollversion und ist keine Kompatibilitätsprüfung.
 
 Die Featuremaske ist ein vorzeichenloser 32-Bit-Wert mit acht Hexstellen.
 Die verbindliche Bitzuordnung steht in
