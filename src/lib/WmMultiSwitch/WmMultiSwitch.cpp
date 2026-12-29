@@ -78,9 +78,11 @@ void Engine::configure(const Settings &value)
 
 void Engine::operate(unsigned index, bool on)
 {
-    if (index >= Outputs || outputs[index].on == on) return;
+    if (index >= Outputs) return;
     auto &state = outputs[index];
+    if (state.on == on && !state.fourState) return;
     state.on = on;
+    state.fourState = false;
     state.started = false;
     state.phase = 0;
 }
@@ -107,15 +109,30 @@ bool Engine::reserved(unsigned index) const
     return false;
 }
 
-void Engine::set(uint8_t address, unsigned index, bool on, uint32_t now)
+void Engine::set(uint8_t address, unsigned index, unsigned value, unsigned width, uint32_t now)
 {
+    const bool on = value != 0;
     if (address == settings.physical)
     {
         if (reserved(index) || settings.output[index].follow) return;
         if (settings.virtuals)
             for (const auto &group : settings.groups)
                 if (std::find(group.begin(), group.end(), index + 1) != group.end()) return;
-        operate(index, on);
+        if (width == 2 && (settings.fourStateMask & (1U << index)))
+        {
+            auto &state = outputs[index];
+            const bool enabled = value == 1 || value == 2;
+            const bool blink = value == 2;
+            if (!state.fourState || state.on != enabled || state.blink != blink)
+            {
+                state.on = enabled;
+                state.fourState = true;
+                state.blink = blink;
+                state.started = false;
+                state.phase = 0;
+            }
+        }
+        else operate(index, on);
     }
     else if (address == settings.virtualAddress)
     {
@@ -178,7 +195,8 @@ bool Engine::command(const uint8_t *p, size_t size, bool broadcast, uint32_t now
     }
     const auto bits = [&](uint8_t address, unsigned value, unsigned width) {
         if (!isLocalAddress(settings, address)) return;
-        for (unsigned i = 0; i < Outputs; ++i) set(address, i, (value >> (width * i)) & ((1U << width) - 1), now);
+        for (unsigned i = 0; i < Outputs; ++i)
+            set(address, i, (value >> (width * i)) & ((1U << width) - 1), width, now);
     };
     switch (p[0])
     {
@@ -332,10 +350,11 @@ uint8_t Engine::level(unsigned index, uint32_t now)
 {
     const auto &cfg = settings.output[index];
     auto &state = outputs[index];
-    if (cfg.pwm == 2) return state.remote;
+    if (cfg.pwm == 2 && !state.fourState) return state.remote;
     if (!state.on) return 0;
     const uint8_t high = cfg.pwm == 3 ? state.remote * globalDuty / 100 : cfg.pwm ? state.remote : 100;
-    if (cfg.effect == 1)
+    const uint8_t effect = state.fourState ? (state.blink ? 1 : 0) : cfg.effect;
+    if (effect == 1)
     {
         if (!state.started) { state.started = true; state.start = now; }
         const unsigned on = 50U * std::max<uint8_t>(cfg.onTime, 1);
@@ -343,7 +362,7 @@ uint8_t Engine::level(unsigned index, uint32_t now)
         const unsigned elapsed = (now - state.start) % (burst + 50U * std::max<uint8_t>(cfg.offTime, 1));
         return elapsed < burst && (elapsed / on) % 2 == 0 ? high : 0;
     }
-    return cfg.effect == 2 && !morse(state, now) ? 0 : high;
+    return effect == 2 && !morse(state, now) ? 0 : high;
 }
 
 void Engine::tick(uint32_t now, bool connected, uint8_t enabled)

@@ -26,6 +26,7 @@ struct Settings
     std::array<std::array<uint8_t, 4>, 4> groups{};
     std::array<Pattern, 4> patterns{};
     std::array<std::array<char, 15>, 4> texts{{{{'S', 'O', 'S'}}}};
+    uint8_t fourStateMask = 0;
 };
 
 struct Packet
@@ -97,7 +98,7 @@ public:
 private:
     struct OutputState
     {
-        bool on = false, started = false;
+        bool on = false, started = false, fourState = false, blink = false;
         uint8_t remote = 0, letter = 0, symbol = 0, phase = 0;
         uint32_t start = 0, deadline = 0;
     };
@@ -117,7 +118,7 @@ private:
     bool active = false, published = false;
 
     void emit(uint8_t command, uint8_t address, uint8_t value = 0);
-    void set(uint8_t address, unsigned index, bool on, uint32_t now);
+    void set(uint8_t address, unsigned index, unsigned value, unsigned width, uint32_t now);
     bool reserved(unsigned index) const;
     void start(unsigned index, uint32_t now, bool chained);
     void stop(unsigned index, bool propagate);

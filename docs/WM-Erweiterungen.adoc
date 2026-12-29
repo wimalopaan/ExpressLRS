@@ -344,6 +344,7 @@ Nach der Umschaltung die gewünschten PWM-Ausgänge als **MultiSwitch** zuordnen
 
 | **Switch Address**, **Virtual Address** | Vorgaben `0` und `1`. Unterschiedliche Adressen wählen; mehrere Module mit eigenen Adressen unterscheiden.
 | **Outputs** | Digital, lokaler PWM-Tastgrad, proportionaler Remote-PWM oder globaler × individueller Tastgrad. Dazu Dauerlicht, Intervall/Mehrfachblitz oder Morse und optional **Follow Master**. PWM läuft mit 10 kHz; der ESP32-C3 hat höchstens sechs LEDC-Kanäle, andere PWM-Ausgänge können davon bereits welche belegen. Digitalausgänge benötigen keinen LEDC-Kanal.
+| **Outputs → 4-State-Mode** | Pro Ausgang: **Binary** (Vorgabe, alle Werte ungleich 0 schalten ein) oder **Off/On/Blink** (`0` aus, `1` dauerhaft ein, `2` blinkt, `3` aus). Für `SET4` und `SET4M` an die physische Adresse. Blinkzeiten und Anzahl der Blitze verwenden **Flash On**, **Flash Pause** und **Flashes**; diese Auswahl ersetzt dabei **Effect**. `SET` und virtuelle Adressen behalten ihr bisheriges Verhalten. Bei Remote-PWM bestimmt `Prop` weiterhin den Tastgrad.
 | **Virtual Groups** (V1–V4) | Je bis zu vier Ausgänge zusammen schalten. Zugeordnete Ausgänge werden nicht gleichzeitig direkt geschaltet. **Global Dimming** nutzt den Proportionalbefehl auf V5 (`Prop`-Index 4).
 | **Patterns** (V5–V8) | Je bis zu acht Schritte mit Ein-/Auszeit. Vorwärts, rückwärts oder Pendeln, einmalig oder fortlaufend. **Next Address** kann dasselbe Muster auf einem anderen Modul starten; **Stop Group** ermöglicht den gemeinsamen Stopp verketteter Muster.
 | **Morse** | Vier Textzeilen à 15 Zeichen mit einstellbaren Zeiten. Zeile und Zeichenposition auswählen: Wert `0` kürzt ab dieser Position, `1` ist Leerzeichen, danach folgen `A`–`Z`, `0`–`9` und `.,:;?!-=+`. Wenn der Sender Felder zwischenspeichert, den Ordner nach einem Indexwechsel erneut öffnen.
@@ -363,6 +364,10 @@ welcher MultiSwitch reagiert (Vorgabe `0`). Die Status-Telemetrie sendet bei gü
 Eingang etwa zweimal pro Sekunde als CRSF-Passthrough (`0x7F`, App-ID `6100`).
 Für Musterverkettung und Zustandsspiegelung über mehrere ESP-NOW-Slaves
 braucht auch der Master `WMMULTISWITCH`.
+
+Bestehende MultiSwitch-Einstellungen werden beim Upgrade übernommen. Nach dem
+Speichern mit dieser Firmware erkennt ältere Firmware das neue Speicherformat
+nicht und verwendet ihre Vorgaben; vor einem Downgrade Einstellungen sichern.
 
 **Abgrenzung:** `WMSUMDV3_SWITCH` und `WMRGBLED_SWITCH` benötigen
 `WMEXTENSION` und funktionieren mit und ohne `WMMULTISWITCH`. Beide sind

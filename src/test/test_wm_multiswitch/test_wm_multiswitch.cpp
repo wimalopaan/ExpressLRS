@@ -1,6 +1,12 @@
+#define WMEXTENSION 1
 #include "WmMultiSwitch.h"
 #include "WmMultiSwitchDevice.h"
 #include <unity.h>
+#include <cstring>
+
+#define HAS_WM_I2C_INPUTS
+#include "../../lib/ADC/WmI2cInputValues.h"
+#include "../../lib/WmMultiSwitch/WmMultiSwitchStorage.h"
 
 using namespace WmMultiSwitch;
 
@@ -23,6 +29,7 @@ void standardRxParametersKeepOriginalModes();
 void wmLegacyRxParametersKeepDisabledMode();
 void wmWebPreservesWifiSafetyAndPwmFeatures();
 void wmSerialReconfiguresOnlyPendingCrsfPortsInWifi();
+void wmFourStateMenuSelectsPerOutput();
 
 static void addressingAndOwnership()
 {
@@ -249,6 +256,173 @@ static void edgeTxCommandCrcIsValidatedAndNotPassedToTheEngine()
     TEST_ASSERT_EQUAL_UINT(0, addressedSwitchPayloadSize(cfg, frame));
 }
 
+static void pcalSplitPositionsDriveDistinctOutputs()
+{
+    Settings cfg;
+    Engine engine;
+    engine.configure(cfg);
+    engine.tick(1, true, 0xff);
+    for (uint8_t position = 0; position <= 2; ++position)
+    {
+        const WmI2cInputs::SwitchGroup groups[] = {
+            {0, uint16_t(WmI2cInputs::switchOutputValue(position, WmInputConfig::TwoOutputs) << 4)},
+            {42, 0}
+        };
+        uint8_t payload[9];
+        const uint8_t length = WmI2cInputs::encodeSwitchPayload(payload, groups, 2);
+        TEST_ASSERT_TRUE(engine.command(payload + 1, length - 1, false, position + 2));
+        engine.tick(position + 2, true, 0xff);
+        TEST_ASSERT_EQUAL_UINT8(position == 1 ? 100 : 0, engine.duties()[2]);
+        TEST_ASSERT_EQUAL_UINT8(position == 2 ? 100 : 0, engine.duties()[3]);
+    }
+}
+
+static void fourStateControlsBlinkWithoutRestarting()
+{
+    Settings cfg;
+    cfg.fourStateMask = 1;
+    cfg.output[0].effect = 2;
+    cfg.output[0].onTime = 1;
+    cfg.output[0].offTime = 2;
+    cfg.output[0].flashes = 1;
+    Engine engine;
+    engine.configure(cfg);
+    engine.tick(1, true, 0xff);
+    uint8_t set4[] = {Engine::Set4, 0, 0, 1};
+    TEST_ASSERT_TRUE(engine.command(set4, sizeof(set4), false, 1));
+    engine.tick(1, true, 0xff);
+    TEST_ASSERT_EQUAL_UINT8(100, engine.duties()[0]);
+    engine.tick(500, true, 0xff);
+    TEST_ASSERT_EQUAL_UINT8(100, engine.duties()[0]);
+
+    set4[3] = 2;
+    engine.command(set4, sizeof(set4), false, 501);
+    engine.tick(501, true, 0xff);
+    TEST_ASSERT_EQUAL_UINT8(100, engine.duties()[0]);
+    engine.command(set4, sizeof(set4), false, 551);
+    engine.tick(551, true, 0xff);
+    TEST_ASSERT_EQUAL_UINT8(0, engine.duties()[0]);
+    engine.tick(651, true, 0xff);
+    TEST_ASSERT_EQUAL_UINT8(100, engine.duties()[0]);
+
+    set4[3] = 3;
+    engine.command(set4, sizeof(set4), false, 652);
+    engine.tick(652, true, 0xff);
+    TEST_ASSERT_EQUAL_UINT8(0, engine.duties()[0]);
+    set4[3] = 0;
+    engine.command(set4, sizeof(set4), false, 653);
+    engine.tick(653, true, 0xff);
+    TEST_ASSERT_EQUAL_UINT8(0, engine.duties()[0]);
+
+    const uint8_t set4m[] = {Engine::Set4M, 2, 42, 0, 0, 0, 0, 6};
+    TEST_ASSERT_TRUE(engine.command(set4m, sizeof(set4m), false, 654));
+    engine.tick(654, true, 0xff);
+    TEST_ASSERT_EQUAL_UINT8(100, engine.duties()[0]);
+    TEST_ASSERT_EQUAL_UINT8(100, engine.duties()[1]);
+    engine.tick(704, true, 0xff);
+    TEST_ASSERT_EQUAL_UINT8(0, engine.duties()[0]);
+    TEST_ASSERT_EQUAL_UINT8(100, engine.duties()[1]);
+    engine.tick(705, false, 0xff);
+    TEST_ASSERT_EQUAL_UINT8(0, engine.duties()[0]);
+    TEST_ASSERT_EQUAL_UINT8(0, engine.duties()[1]);
+}
+
+static void fourStateKeepsSetAndVirtualBehavior()
+{
+    Settings cfg;
+    cfg.fourStateMask = 1;
+    cfg.output[0].effect = 1;
+    cfg.groups[0] = {{1, 0, 0, 0}};
+    Engine engine;
+    engine.configure(cfg);
+    engine.tick(1, true, 0xff);
+    const uint8_t virtualSet4[] = {Engine::Set4, 1, 0, 2};
+    TEST_ASSERT_TRUE(engine.command(virtualSet4, sizeof(virtualSet4), false, 1));
+    engine.tick(1, true, 0xff);
+    TEST_ASSERT_EQUAL_UINT8(100, engine.duties()[0]);
+    engine.tick(51, true, 0xff);
+    TEST_ASSERT_EQUAL_UINT8(0, engine.duties()[0]);
+
+    cfg.virtuals = 0;
+    engine.configure(cfg);
+    engine.tick(100, true, 0xff);
+    const uint8_t binarySet[] = {Engine::Set, 0, 1};
+    engine.command(binarySet, sizeof(binarySet), false, 100);
+    engine.tick(100, true, 0xff);
+    engine.tick(150, true, 0xff);
+    TEST_ASSERT_EQUAL_UINT8(0, engine.duties()[0]);
+}
+
+static void fourStateGatesRemotePwm()
+{
+    Settings cfg;
+    cfg.fourStateMask = 1;
+    cfg.output[0].pwm = 2;
+    Engine engine;
+    engine.configure(cfg);
+    engine.tick(1, true, 0xff);
+    const uint8_t prop[] = {Engine::Prop, 0, 0, 60};
+    engine.command(prop, sizeof(prop), false, 1);
+    const uint8_t off[] = {Engine::Set4, 0, 0, 0};
+    engine.command(off, sizeof(off), false, 1);
+    engine.tick(1, true, 0xff);
+    TEST_ASSERT_EQUAL_UINT8(0, engine.duties()[0]);
+    const uint8_t blink[] = {Engine::Set4, 0, 0, 2};
+    engine.command(blink, sizeof(blink), false, 2);
+    engine.tick(2, true, 0xff);
+    TEST_ASSERT_EQUAL_UINT8(60, engine.duties()[0]);
+    engine.tick(52, true, 0xff);
+    TEST_ASSERT_EQUAL_UINT8(0, engine.duties()[0]);
+}
+
+struct MemorySwitchStorage
+{
+    std::array<uint8_t, 512> bytes{};
+    template<typename T> void Get(unsigned offset, T &value)
+    {
+        std::memcpy(&value, bytes.data() + offset, sizeof(value));
+    }
+};
+
+static void fourStateStorageMigratesLegacyAndRejectsDamage()
+{
+    struct LegacySettings
+    {
+        uint8_t physical = 0, virtualAddress = 1, virtuals = 1, dim = 0, master = 0, publish = 0;
+        uint8_t failsafe = 1, failsafeMask = 0, status = 1;
+        uint8_t dit = 3, dah = 6, gap = 3, letterGap = 3, wordGap = 9;
+        std::array<Settings::Output, Outputs> output{};
+        std::array<std::array<uint8_t, 4>, 4> groups{};
+        std::array<Settings::Pattern, 4> patterns{};
+        std::array<std::array<char, 15>, 4> texts{};
+    };
+    static_assert(sizeof(LegacySettings) == Storage::LegacySize, "Legacy record layout");
+    LegacySettings old{};
+    old.physical = 19;
+    old.output[3].duty = 42;
+    old.texts[2][0] = 'Z';
+    Storage::LegacyRecord legacy{};
+    legacy.magic = Storage::LegacyMagic;
+    std::memcpy(legacy.settings, &old, sizeof(old));
+    legacy.checksum = Storage::checksum(legacy.settings, sizeof(legacy.settings));
+    MemorySwitchStorage storage;
+    std::memcpy(storage.bytes.data(), &legacy, sizeof(legacy));
+    Settings restored{};
+    TEST_ASSERT_TRUE(Storage::load(storage, 0, restored));
+    TEST_ASSERT_EQUAL_UINT8(19, restored.physical);
+    TEST_ASSERT_EQUAL_UINT8(42, restored.output[3].duty);
+    TEST_ASSERT_EQUAL_CHAR('Z', restored.texts[2][0]);
+    TEST_ASSERT_EQUAL_UINT8(0, restored.fourStateMask);
+    restored.fourStateMask = 0x88;
+    const auto current = Storage::makeRecord(restored);
+    std::memcpy(storage.bytes.data(), &current, sizeof(current));
+    Settings reread{};
+    TEST_ASSERT_TRUE(Storage::load(storage, 0, reread));
+    TEST_ASSERT_EQUAL_UINT8(0x88, reread.fourStateMask);
+    storage.bytes[4] ^= 1;
+    TEST_ASSERT_FALSE(Storage::load(storage, 0, reread));
+}
+
 static void uartRequiresAnExactRcFrameLength()
 {
     uint8_t rc[28] = {CRSF_SYNC_BYTE, 24, CRSF_FRAMETYPE_RC_CHANNELS_PACKED};
@@ -292,6 +466,12 @@ int main()
     RUN_TEST(uartRequiresLocalValidCommandsAndExpiresAcrossClockWrap);
     RUN_TEST(handsetBroadcastUsesTheLocalPayloadAddress);
     RUN_TEST(edgeTxCommandCrcIsValidatedAndNotPassedToTheEngine);
+    RUN_TEST(pcalSplitPositionsDriveDistinctOutputs);
+    RUN_TEST(fourStateControlsBlinkWithoutRestarting);
+    RUN_TEST(fourStateKeepsSetAndVirtualBehavior);
+    RUN_TEST(fourStateGatesRemotePwm);
+    RUN_TEST(fourStateStorageMigratesLegacyAndRejectsDamage);
+    RUN_TEST(wmFourStateMenuSelectsPerOutput);
     RUN_TEST(uartRequiresAnExactRcFrameLength);
     RUN_TEST(transportSelectionIgnoresInitialHoldBounceAndLongPress);
     RUN_TEST(wmRawHookPreservesRoutingAndOrder);

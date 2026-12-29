@@ -331,6 +331,7 @@ desired PWM outputs to **MultiSwitch**.
 
 | **Switch Address**, **Virtual Address** | Defaults: `0` and `1`. Use distinct addresses for physical and virtual controls, and separate addresses for different modules.
 | **Outputs** | Digital, local PWM duty cycle, remote proportional PWM, or global × individual duty cycle. Supports steady light, interval or multi-flash patterns, Morse, and optional **Follow Master**. PWM runs at 10 kHz. The ESP32-C3 has at most six LEDC channels, some of which may already be in use by other PWM outputs. Digital outputs do not use LEDC channels.
+| **Outputs → 4-State-Mode** | Per output: **Binary** (default, any nonzero value turns on) or **Off/On/Blink** (`0` off, `1` steady on, `2` blinking, `3` off). Applies to `SET4` and `SET4M` at the physical address. Blink timing and count use **Flash On**, **Flash Pause**, and **Flashes**; this selection overrides **Effect**. `SET` and virtual addresses retain their previous behavior. For remote PWM, `Prop` still sets the duty cycle.
 | **Virtual Groups** (V1–V4) | Switch up to four outputs together per group. Assigned outputs cannot be switched directly at the same time. **Global Dimming** uses the proportional command on V5 (`Prop` index 4).
 | **Patterns** (V5–V8) | Up to eight steps per pattern, with separate on and off times. Run forward, backward, or back and forth, once or continuously. **Next Address** can start the same pattern on another module; **Stop Group** can stop chained patterns together.
 | **Morse** | Four 15-character lines with configurable timings. Select the line and character position: `0` truncates at that position, `1` inserts a space, followed by `A`–`Z`, `0`–`9`, and `.,:;?!-=`. If the handset caches fields, reopen the folder after changing an index.
@@ -349,6 +350,10 @@ still determines which Multiswitch responds (default `0`). With a valid link,
 status telemetry reports the input about twice per second as a CRSF
 passthrough frame (`0x7F`, app ID `6100`). For pattern chaining and state
 mirroring across ESP-NOW slaves, enable `WMMULTISWITCH` on the master as well.
+
+Existing MultiSwitch settings are migrated on upgrade. After saving with this
+firmware, older firmware does not recognize the new storage format and uses its
+defaults; back up settings before downgrading.
 
 **Classic vs. integrated switching:** `WMSUMDV3_SWITCH` and `WMRGBLED_SWITCH`
 require `WMEXTENSION` and work with or without `WMMULTISWITCH`. Both are

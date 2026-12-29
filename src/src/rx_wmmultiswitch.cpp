@@ -1,5 +1,6 @@
 #if defined(WMEXTENSION) && defined(WMMULTISWITCH) && defined(TARGET_RX) && defined(PLATFORM_ESP32)
 #include "WmMultiSwitchDevice.h"
+#include "WmMultiSwitchStorage.h"
 #include "CRSFRouter.h"
 #include "FIFO.h"
 #include "config.h"
@@ -18,25 +19,10 @@ namespace WmMultiSwitch
 namespace
 {
 constexpr unsigned StorageOffset = 512;
-constexpr uint32_t StorageMagic = 0x574d5301;
-struct Record
-{
-    uint32_t magic;
-    Settings settings;
-    uint32_t checksum;
-};
 static_assert(sizeof(rx_config_t) <= StorageOffset, "Multiswitch config overlaps RxConfig");
 constexpr unsigned TransportOffset = RESERVED_EEPROM_SIZE - 1;
 constexpr uint8_t TransportUart = 0x75;
-static_assert(StorageOffset + sizeof(Record) <= TransportOffset, "Multiswitch config exceeds EEPROM");
-
-uint32_t checksum(const Settings &value)
-{
-    uint32_t hash = 2166136261U;
-    const auto *bytes = reinterpret_cast<const uint8_t *>(&value);
-    for (unsigned i = 0; i < sizeof(value); ++i) hash = (hash ^ bytes[i]) * 16777619U;
-    return hash;
-}
+static_assert(StorageOffset + sizeof(Storage::Record) <= TransportOffset, "Multiswitch config exceeds EEPROM");
 
 Settings settings, applied;
 uint32_t revision = 1, appliedRevision, savedRevision;
@@ -52,13 +38,12 @@ constexpr auto StatusFrame = static_cast<crsf_frame_type_e>(0x7f);
 
 void load(ELRS_EEPROM &storage)
 {
-    Record record{};
-    storage.Get(StorageOffset, record);
-    if (record.magic == StorageMagic && record.checksum == checksum(record.settings))
-        settings = record.settings;
-    else
+    if (!Storage::load(storage, StorageOffset, settings))
     {
-        if (record.magic == StorageMagic) ERRLN("Invalid multiswitch settings checksum");
+        uint32_t magic;
+        storage.Get(StorageOffset, magic);
+        if (magic == Storage::Magic || magic == Storage::LegacyMagic)
+            ERRLN("Invalid multiswitch settings checksum");
         settings = Settings{};
     }
     savedRevision = ++revision;
@@ -76,7 +61,7 @@ void save(ELRS_EEPROM &storage)
     }
     const auto value = settings;
     portEXIT_CRITICAL(&mux);
-    Record record{StorageMagic, value, checksum(value)};
+    const auto record = Storage::makeRecord(value);
     storage.Put(StorageOffset, record);
     storage.Commit();
     portENTER_CRITICAL(&mux);

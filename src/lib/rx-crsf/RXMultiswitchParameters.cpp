@@ -28,6 +28,7 @@ int8Parameter textCharacter = NUMBER("Character (0=end)", 0, sizeof(alphabet) - 
 char textValue[16]{};
 stringParameter textPreview{{"Text", CRSF_INFO}, textValue};
 selectionParameter action{{"Output Test", CRSF_TEXT_SELECTION}, 0, "Operate;Test Off;Test On", ""};
+selectionParameter fourStateMode{{"4-State-Mode", CRSF_TEXT_SELECTION}, 0, "Binary;Off/On/Blink", ""};
 selectionParameter patternAction{{"Pattern Test", CRSF_TEXT_SELECTION}, 0, "Operate;Test Stop;Test Start", ""};
 commandParameter reset{{"Reset Multiswitch", CRSF_COMMAND}, lcsIdle, ""};
 
@@ -94,6 +95,7 @@ void refresh()
     auto value = WmMultiSwitch::getSettings();
     for (auto &n : numbers) n.field.properties.u.value = n.value(value);
     for (auto &c : choices) c.field.value = c.value(value);
+    fourStateMode.value = (value.fourStateMask >> selected(outputIndex)) & 1U;
     const auto &text = value.texts[selected(textIndex)];
     memcpy(textValue, text.data(), text.size());
     const char ch = text[selected(textPosition)];
@@ -156,6 +158,13 @@ void RXEndpoint::registerMultiswitchParameters()
         }, choice.parent.common.id);
     }
 
+    registerParameter(&fourStateMode, [](propertiesCommon *, uint8_t arg) {
+        auto value = WmMultiSwitch::getSettings();
+        const uint8_t bit = 1U << selected(outputIndex);
+        value.fourStateMask = arg ? value.fourStateMask | bit : value.fourStateMask & ~bit;
+        WmMultiSwitch::setSettings(value);
+        refresh();
+    }, output.common.id);
     registerParameter(&action, [](propertiesCommon *, uint8_t arg) {
         action.value = patternAction.value = arg;
         WmMultiSwitch::test(selected(outputIndex), arg);
