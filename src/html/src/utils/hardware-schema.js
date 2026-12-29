@@ -793,6 +793,20 @@ const HARDWARE_SCHEMA = [
                 desc: 'I2C data pin used to communicate with I2C devices (may be the same as OLED I2C)'
             },
             {
+                id: 'i2c_analog',
+                label: 'ADS1015 analog inputs',
+                type: 'array',
+                icon: 'analog',
+                desc: 'Requires WMI2C_ADS1015. Comma-separated address, input, fallback triples; e.g. 72,0,992. Addresses 72-75, inputs 0-3, CRSF fallback 172-1811.'
+            },
+            {
+                id: 'i2c_switch',
+                label: 'PCAL8 switch inputs',
+                type: 'array',
+                icon: 'input',
+                desc: 'Requires WMI2C_PCAL8. Comma-separated address, input, group, slot, fallback tuples; e.g. 32,0,1,0,0. Use decimal addresses, inputs and slots 0-7, groups 0-255 and fallback 0-2.'
+            },
+            {
                 id: 'misc_fan_en',
                 label: 'Fan enable pin',
                 type: 'uint',
