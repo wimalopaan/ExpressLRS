@@ -2,6 +2,9 @@
 #include "common.h"
 #include "config.h"
 #include "logging.h"
+#if defined(TARGET_TX) && defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
+#include "WmAnalogArming.h"
+#endif
 
 #include <functional>
 #include <Wire.h>
@@ -22,6 +25,9 @@ static deferred_t deferred[maxDeferredFunctions] = {
 
 boolean i2c_enabled = false;
 static unsigned long rebootTime_Ms = 0;
+#if defined(TARGET_TX) && defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
+static bool rebootRequiresDisarm = false;
+#endif
 
 static void setupWire()
 {
@@ -102,8 +108,19 @@ void executeDeferredFunction(unsigned long now)
  * */
 void scheduleRebootTime(unsigned long inMs)
 {
+#if defined(TARGET_TX) && defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
+    rebootRequiresDisarm = false;
+#endif
     rebootTime_Ms = millis() + inMs;
 }
+
+#if defined(TARGET_TX) && defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
+void scheduleRebootTimeIfDisarmed(unsigned long inMs)
+{
+    rebootRequiresDisarm = true;
+    rebootTime_Ms = millis() + inMs;
+}
+#endif
 
 /**
  * @brief Call from the main thread to check if it is time to reboot. May not return.
@@ -113,6 +130,13 @@ void checkRebootTime(unsigned long now)
     // If the reboot time is set and the current time is past the reboot time then reboot.
     // Wait for any pending config change to be committed first
     if (rebootTime_Ms != 0 && !config.IsModified() && now > rebootTime_Ms ) {
+#if defined(TARGET_TX) && defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
+        if (rebootRequiresDisarm && WmAnalogArming::activeArmed(millis())) {
+            rebootTime_Ms = 0;
+            rebootRequiresDisarm = false;
+            return;
+        }
+#endif
         ESP.restart();
     }
 }

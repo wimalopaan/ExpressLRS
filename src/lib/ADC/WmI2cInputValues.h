@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include "crsf_protocol.h"
 #include "WmI2cInputs.h"
+#include "WmInputConfig.h"
 
 namespace WmI2cInputs
 {
@@ -24,6 +25,26 @@ struct Sample
 };
 
 #ifdef HAS_WM_I2C_INPUTS
+inline uint8_t switchValue(const Sample &sample, uint8_t fallback, uint32_t now)
+{
+    return sample.fresh(now) ? sample.value : fallback;
+}
+
+inline void recordSwitchStatus(DeviceStatus &status, uint8_t pin, const Sample &sample,
+                               uint8_t fallback, uint32_t now)
+{
+    const uint8_t bit = 1U << pin;
+    const uint8_t value = switchValue(sample, fallback, now);
+    if (!sample.fresh(now))
+    {
+        if ((status.switchMask & bit) && status.switchValues[pin] != value)
+            status.fallbackConflictMask |= bit;
+        status.fallbackMask |= bit;
+    }
+    status.switchMask |= bit;
+    status.switchValues[pin] = value;
+}
+
 struct DeviceHealth
 {
     uint32_t lastRead = 0;
@@ -53,9 +74,12 @@ inline uint16_t adsValue(uint16_t reg)
 
 inline bool isPcal8Address(int address)
 {
-    return (address >= 0x20 && address <= 0x27) ||
-           (address >= 0x38 && address <= 0x3f) ||
-           (address >= 0x70 && address <= 0x73);
+    return WmInputConfig::pcalAddress(address);
+}
+
+inline bool stopForPcalRead(int address, bool diagnosticStop)
+{
+    return diagnosticStop && isPcal8Address(address);
 }
 
 struct SwitchInput
@@ -106,5 +130,14 @@ inline uint8_t encodeSwitchPayload(uint8_t *payload, const SwitchGroup *groups, 
         payload[length++] = groups[i].word & 0xff;
     }
     return length;
+}
+
+template <typename Router>
+inline void encodeSwitchFrame(Router &router, uint8_t *bytes, const SwitchGroup *groups, uint8_t count)
+{
+    auto *frame = reinterpret_cast<crsf_ext_header_t *>(bytes);
+    const uint8_t payloadLength = encodeSwitchPayload(frame->payload, groups, count);
+    router.SetExtendedHeaderAndCrc(frame, CRSF_FRAMETYPE_COMMAND, CRSF_EXT_FRAME_SIZE(payloadLength),
+                                   CRSF_ADDRESS_BROADCAST, CRSF_ADDRESS_RADIO_TRANSMITTER);
 }
 }

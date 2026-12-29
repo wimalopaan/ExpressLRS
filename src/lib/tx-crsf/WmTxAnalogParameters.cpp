@@ -6,6 +6,9 @@
 #ifdef HAS_WM_I2C_INPUTS
 #include <stdio.h>
 #include "WmI2cInputs.h"
+#ifdef WM_I2C_DIAGNOSTICS
+#include "WmI2cDiagnostics.h"
+#endif
 #endif
 #if defined(WMESPNOW)
 #include "WmTxEspNow.h"
@@ -49,13 +52,24 @@ static int8Parameter luaGaugeScale = {
 namespace
 {
 folderParameter luaI2cFolder = {{"I2C Status", CRSF_FOLDER}};
+commandParameter luaI2cScan = {{"I2C scan", CRSF_COMMAND}, lcsIdle, STR_EMPTYSPACE};
+char i2cScanValue[128] = "Not scanned";
+stringParameter luaI2cScanResult = {{"ACK addresses", CRSF_INFO}, i2cScanValue};
 struct I2cStatusRow
 {
     char name[16];
+    char value[80];
     stringParameter parameter;
 };
 I2cStatusRow i2cStatusRows[WmI2cInputs::maxReportedDevices];
 uint8_t i2cStatusCount;
+
+#ifdef WM_I2C_DIAGNOSTICS
+char i2cDiagValue[96] = "";
+stringParameter luaI2cDiag = {{"I2C/UART diag", CRSF_INFO}, i2cDiagValue};
+char i2cSlowValue[96] = "";
+stringParameter luaI2cSlow = {{"I2C slowest", CRSF_INFO}, i2cSlowValue};
+#endif
 
 const char *i2cStatusText(WmI2cInputs::DeviceState state)
 {
@@ -71,18 +85,107 @@ const char *i2cStatusText(WmI2cInputs::DeviceState state)
     }
     return "";
 }
+
+void formatI2cStatus(I2cStatusRow &row, const WmI2cInputs::DeviceStatus &device)
+{
+    size_t used = snprintf(row.value, sizeof(row.value), "%s", i2cStatusText(device.state));
+    if (device.type == WmI2cInputs::DeviceType::Pcal8)
+    {
+        for (uint8_t pin = 0; pin < 8 && used < sizeof(row.value); ++pin)
+        {
+            const uint8_t bit = 1U << pin;
+            if (!(device.switchMask & bit))
+                continue;
+            const bool fallback = device.fallbackMask & bit;
+            const char value = device.fallbackConflictMask & bit ? '?' : char('0' + device.switchValues[pin]);
+            used += snprintf(row.value + used, sizeof(row.value) - used, " P%u:%s%c",
+                             unsigned(pin), fallback ? "F" : "", value);
+        }
+    }
+}
+
+void formatI2cScan(const WmI2cInputs::ScanStatus &scan)
+{
+    using namespace WmI2cInputs;
+    size_t used;
+    switch (scan.state)
+    {
+    case ScanState::NotRun:
+        snprintf(i2cScanValue, sizeof(i2cScanValue), "Not scanned");
+        return;
+    case ScanState::Running:
+        used = snprintf(i2cScanValue, sizeof(i2cScanValue), "Scanning %u/%u ACK:",
+                        unsigned(scan.checked), unsigned(scanAddressCount));
+        break;
+    case ScanState::Complete:
+        used = snprintf(i2cScanValue, sizeof(i2cScanValue), "Complete ACK:");
+        break;
+    case ScanState::Error:
+        used = snprintf(i2cScanValue, sizeof(i2cScanValue), "Error %u @%02X partial ACK:",
+                        unsigned(scan.errorCode), unsigned(scan.errorAddress));
+        break;
+    case ScanState::NoBus:
+        used = snprintf(i2cScanValue, sizeof(i2cScanValue), "No I2C bus partial ACK:");
+        break;
+    case ScanState::Inactive:
+        used = snprintf(i2cScanValue, sizeof(i2cScanValue), "Inactive partial ACK:");
+        break;
+    case ScanState::Armed:
+        used = snprintf(i2cScanValue, sizeof(i2cScanValue), "Disarm first partial ACK:");
+        break;
+    case ScanState::Canceled:
+        used = snprintf(i2cScanValue, sizeof(i2cScanValue), "Canceled partial ACK:");
+        break;
+    default:
+        return;
+    }
+    if (!scan.acknowledged && used < sizeof(i2cScanValue))
+        snprintf(i2cScanValue + used, sizeof(i2cScanValue) - used, " none");
+    for (uint8_t i = 0; i < scanAddressCount && used < sizeof(i2cScanValue); ++i)
+        if (scan.acknowledged & (1UL << i))
+            used += snprintf(i2cScanValue + used, sizeof(i2cScanValue) - used, " %02X", unsigned(scanAddress(i)));
+}
 }
 
 void TXModuleEndpoint::refreshWmI2cStatus(uint8_t parameterId)
 {
+    if (parameterId == luaI2cScanResult.common.id)
+    {
+        formatI2cScan(WmI2cInputs::scanStatus());
+        return;
+    }
+#ifdef WM_I2C_DIAGNOSTICS
+    if (parameterId == luaI2cDiag.common.id)
+    {
+        const auto &c = WmI2cDiagnostics::counters();
+        snprintf(i2cDiagValue, sizeof(i2cDiagValue), "us:%lu err:%lu crc:%lu wdt:%lu rx:%lu",
+                 (unsigned long)c.i2cMaxUs, (unsigned long)c.i2cErrors,
+                 (unsigned long)c.uartCrcErrors, (unsigned long)c.uartWatchdogs,
+                 (unsigned long)c.uartMaxPending);
+        return;
+    }
+    if (parameterId == luaI2cSlow.common.id)
+    {
+        const auto &t = WmI2cDiagnostics::counters().slowest;
+        if (!t.operation)
+            snprintf(i2cSlowValue, sizeof(i2cSlowValue), "No transaction");
+        else
+            snprintf(i2cSlowValue, sizeof(i2cSlowValue),
+                     "us:%lu %c a:%02X reg:%02X tx:%u rx:%d/%u",
+                     (unsigned long)t.elapsedUs, t.operation, unsigned(t.address), unsigned(t.reg),
+                     unsigned(t.txResult), int(t.received), unsigned(t.expected));
+        return;
+    }
+#endif
     for (uint8_t i = 0; i < i2cStatusCount; ++i)
     {
-        auto &parameter = i2cStatusRows[i].parameter;
+        auto &row = i2cStatusRows[i];
+        auto &parameter = row.parameter;
         if (parameter.common.id != parameterId)
             continue;
         WmI2cInputs::DeviceStatus device;
         if (WmI2cInputs::deviceStatus(i, device))
-            parameter.value = i2cStatusText(device.state);
+            formatI2cStatus(row, device);
         break;
     }
 }
@@ -147,23 +250,44 @@ void TXModuleEndpoint::registerWmAnalogParameters()
         luaGaugeScale.properties.u.value = arg;
         setGaugeScale(arg * 4);
     }, luaAnalogFolder.common.id);
+    registerWmInputConfigParameters(luaAnalogFolder.common.id);
 #ifdef HAS_WM_I2C_INPUTS
     WmI2cInputs::DeviceStatus device;
     i2cStatusCount = 0;
-    if (WmI2cInputs::deviceStatus(0, device))
-    {
-        registerParameter(&luaI2cFolder, nullptr, luaAnalogFolder.common.id);
+    registerParameter(&luaI2cFolder, nullptr, luaAnalogFolder.common.id);
+    if (WmI2cInputs::deviceStatus(0, device)) {
         do {
             auto &row = i2cStatusRows[i2cStatusCount];
             snprintf(row.name, sizeof(row.name), "%s 0x%02X",
                      device.type == WmI2cInputs::DeviceType::Ads1015 ? "ADS1015" : "PCAL",
                      unsigned(device.address));
-            row.parameter = {{row.name, CRSF_INFO}, i2cStatusText(device.state)};
+            formatI2cStatus(row, device);
+            row.parameter = {{row.name, CRSF_INFO}, row.value};
             registerParameter(&row.parameter, nullptr, luaI2cFolder.common.id);
             ++i2cStatusCount;
         } while (i2cStatusCount < WmI2cInputs::maxReportedDevices &&
                  WmI2cInputs::deviceStatus(i2cStatusCount, device));
     }
+    registerParameter(&luaI2cScan, [this](propertiesCommon *item, uint8_t arg) {
+        auto *cmd = (commandParameter *)item;
+        if (arg == lcsClick && WmI2cInputs::scanStatus().state != WmI2cInputs::ScanState::Running)
+            WmI2cInputs::startScan();
+        else if (arg == lcsCancel)
+            WmI2cInputs::cancelScan();
+        const auto state = WmI2cInputs::scanStatus().state;
+        const char *message = state == WmI2cInputs::ScanState::Running ? "Scanning..." :
+                              state == WmI2cInputs::ScanState::NoBus ? "No I2C bus" :
+                              state == WmI2cInputs::ScanState::Inactive ? "Inputs inactive" :
+                              state == WmI2cInputs::ScanState::Armed ? "Disarm active CRSF input" :
+                              state == WmI2cInputs::ScanState::Error ? "Scan failed; see ACK addresses" :
+                              state == WmI2cInputs::ScanState::Complete ? "See ACK addresses" : "";
+        sendCommandResponse(cmd, state == WmI2cInputs::ScanState::Running ? lcsExecuting : lcsIdle, message);
+    }, luaI2cFolder.common.id);
+    registerParameter(&luaI2cScanResult, nullptr, luaI2cFolder.common.id);
+#ifdef WM_I2C_DIAGNOSTICS
+    registerParameter(&luaI2cDiag, nullptr, luaI2cFolder.common.id);
+    registerParameter(&luaI2cSlow, nullptr, luaI2cFolder.common.id);
+#endif
 #endif
 }
 #endif

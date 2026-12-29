@@ -13,7 +13,9 @@
 #include "config.h"
 #include "PWM.h"
 #include "logging.h"
+#include "CRSFRouter.h"
 #include "../../lib/ADC/WmI2cInputValues.h"
+#include "../../lib/ADC/WmI2cRead.h"
 
 namespace
 {
@@ -176,6 +178,25 @@ void wmTxI2cSwitchDebouncesAndPreservesThreePositions()
     TEST_ASSERT_FALSE(input.sample.fresh(220));
     input.observe(true, true, 230);
     TEST_ASSERT_FALSE(input.sample.fresh(230));
+
+    WmI2cInputs::DeviceStatus status{};
+    WmI2cInputs::recordSwitchStatus(status, 3, input.sample, 1, 230);
+    TEST_ASSERT_EQUAL_HEX8(1 << 3, status.switchMask);
+    TEST_ASSERT_EQUAL_HEX8(1 << 3, status.fallbackMask);
+    TEST_ASSERT_EQUAL_UINT8(1, status.switchValues[3]);
+    TEST_ASSERT_EQUAL_UINT8(1, WmI2cInputs::switchValue(input.sample, 1, 230));
+    WmI2cInputs::recordSwitchStatus(status, 3, input.sample, 2, 230);
+    TEST_ASSERT_EQUAL_HEX8(1 << 3, status.fallbackConflictMask);
+
+    input.sample.update(2, 240);
+    status = {};
+    WmI2cInputs::recordSwitchStatus(status, 3, input.sample, 1, 240);
+    WmI2cInputs::recordSwitchStatus(status, 3, input.sample, 2, 240);
+    TEST_ASSERT_EQUAL_HEX8(1 << 3, status.switchMask);
+    TEST_ASSERT_EQUAL_UINT8(0, status.fallbackMask);
+    TEST_ASSERT_EQUAL_UINT8(0, status.fallbackConflictMask);
+    TEST_ASSERT_EQUAL_UINT8(2, status.switchValues[3]);
+    TEST_ASSERT_EQUAL_UINT8(2, WmI2cInputs::switchValue(input.sample, 1, 240));
 }
 
 void wmTxI2cSwitchEncodesSet4AndSet4m()
@@ -188,6 +209,12 @@ void wmTxI2cSwitchEncodesSet4AndSet4m()
     const uint8_t set4m[] = {CRSF_COMMAND_SWITCH, CRSF_SUBCMD_SWITCH_SET4M, 2, 240, 0x80, 0x09, 241, 1, 2};
     TEST_ASSERT_EQUAL_UINT8(sizeof(set4m), WmI2cInputs::encodeSwitchPayload(payload, groups, 2));
     TEST_ASSERT_EQUAL_UINT8_ARRAY(set4m, payload, sizeof(set4m));
+}
+
+void createPcalSwitchTestFrame(CRSFRouter &router, uint8_t *bytes, uint8_t count)
+{
+    const WmI2cInputs::SwitchGroup groups[] = {{0, 1}, {1, 2}};
+    WmI2cInputs::encodeSwitchFrame(router, bytes, groups, count);
 }
 
 void wmTxI2cHealthTracksReadsAndRecovery()
@@ -210,4 +237,114 @@ void wmTxI2cSwitchAcceptsPcal8AddressRanges()
         TEST_ASSERT_TRUE(WmI2cInputs::isPcal8Address(address));
     for (int address : {0x1f, 0x28, 0x37, 0x40, 0x48, 0x6f, 0x74, 0xa0})
         TEST_ASSERT_FALSE(WmI2cInputs::isPcal8Address(address));
+}
+
+void wmTxI2cReadUsesSelectedStopAndReportsFailures()
+{
+    struct MockWire
+    {
+        uint8_t address = 0;
+        uint8_t reg = 0;
+        uint8_t txResult = 0;
+        int available = 2;
+        int reads = 0;
+        int requests = 0;
+        bool stopped = false;
+        void beginTransmission(uint8_t value) { address = value; }
+        void write(uint8_t value) { reg = value; }
+        uint8_t endTransmission(bool stop) { stopped = stop; return txResult; }
+        int requestFrom(uint8_t value, uint8_t) { address = value; ++requests; return available; }
+        int read() { return reads++ == 0 ? 0x12 : 0x34; }
+    } wire;
+    using namespace WmI2cInputs;
+    TEST_ASSERT_FALSE(stopForPcalRead(0x20, false));
+    TEST_ASSERT_TRUE(stopForPcalRead(0x20, true));
+    TEST_ASSERT_TRUE(stopForPcalRead(0x21, true));
+    TEST_ASSERT_FALSE(stopForPcalRead(0x48, true));
+
+    uint16_t value = 0;
+    auto result = readRegisterValue(wire, 0x20, 0x44, 2, false, value);
+    TEST_ASSERT_TRUE(result.ok);
+    TEST_ASSERT_FALSE(wire.stopped);
+    TEST_ASSERT_EQUAL_HEX8(0x20, wire.address);
+    TEST_ASSERT_EQUAL_HEX8(0x44, wire.reg);
+    TEST_ASSERT_EQUAL_HEX16(0x1234, value);
+
+    wire.reads = 0;
+    wire.available = 1;
+    result = readRegisterValue(wire, 0x20, 0x00, 1, true, value);
+    TEST_ASSERT_TRUE(result.ok);
+    TEST_ASSERT_TRUE(wire.stopped);
+    TEST_ASSERT_EQUAL_INT(1, result.received);
+    TEST_ASSERT_EQUAL_HEX16(0x12, value);
+
+    wire.txResult = 2;
+    const int requests = wire.requests;
+    result = readRegisterValue(wire, 0x20, 0x00, 1, true, value);
+    TEST_ASSERT_FALSE(result.ok);
+    TEST_ASSERT_EQUAL_UINT8(2, result.txResult);
+    TEST_ASSERT_EQUAL_INT(-1, result.received);
+    TEST_ASSERT_EQUAL_INT(requests, wire.requests);
+
+    wire.txResult = 0;
+    wire.available = 0;
+    result = readRegisterValue(wire, 0x20, 0x00, 1, false, value);
+    TEST_ASSERT_FALSE(result.ok);
+    TEST_ASSERT_EQUAL_INT(0, result.received);
+    TEST_ASSERT_EQUAL_HEX16(0x12, value);
+}
+
+void wmTxI2cScanProbesOnlyOnRequestAndReportsPartialFailures()
+{
+    using namespace WmI2cInputs;
+    struct MockWire
+    {
+        uint8_t address = 0;
+        uint8_t errorAddress = 0;
+        unsigned probes = 0;
+        void beginTransmission(uint8_t value) { address = value; ++probes; }
+        uint8_t endTransmission()
+        {
+            if (address == errorAddress) return 5;
+            return address == 0x20 || address == 0x48 || address == 0x73 ? 0 : 2;
+        }
+    } wire;
+    AddressScan scan;
+    scan.poll(wire, true, true, false);
+    TEST_ASSERT_EQUAL_UINT(0, wire.probes);
+    scan.start(false, true, false);
+    TEST_ASSERT_EQUAL_INT(int(ScanState::NoBus), int(scan.status().state));
+    scan.start(true, false, false);
+    TEST_ASSERT_EQUAL_INT(int(ScanState::Inactive), int(scan.status().state));
+    scan.start(true, true, true);
+    TEST_ASSERT_EQUAL_INT(int(ScanState::Armed), int(scan.status().state));
+    scan.start(true, true, false);
+    for (uint8_t i = 0; i < scanAddressCount; ++i)
+        scan.poll(wire, true, true, false);
+    TEST_ASSERT_EQUAL_UINT(scanAddressCount, wire.probes);
+    TEST_ASSERT_EQUAL_INT(int(ScanState::Complete), int(scan.status().state));
+    TEST_ASSERT_EQUAL_UINT32((1UL << 0) | (1UL << 16) | (1UL << 23), scan.status().acknowledged);
+    scan.poll(wire, true, true, false);
+    TEST_ASSERT_EQUAL_UINT(scanAddressCount, wire.probes);
+
+    wire.errorAddress = 0x21;
+    scan.start(true, true, false);
+    scan.poll(wire, true, true, false);
+    scan.poll(wire, true, true, false);
+    TEST_ASSERT_EQUAL_INT(int(ScanState::Error), int(scan.status().state));
+    TEST_ASSERT_EQUAL_UINT8(2, scan.status().checked);
+    TEST_ASSERT_EQUAL_UINT8(0x21, scan.status().errorAddress);
+    TEST_ASSERT_EQUAL_UINT8(5, scan.status().errorCode);
+    TEST_ASSERT_EQUAL_UINT32(1, scan.status().acknowledged);
+    scan.poll(wire, true, true, false);
+    TEST_ASSERT_EQUAL_UINT8(2, scan.status().checked);
+    scan.start(true, true, false);
+    scan.poll(wire, true, true, false);
+    scan.poll(wire, true, true, true);
+    TEST_ASSERT_EQUAL_INT(int(ScanState::Armed), int(scan.status().state));
+    TEST_ASSERT_EQUAL_UINT8(1, scan.status().checked);
+    TEST_ASSERT_EQUAL_UINT32(1, scan.status().acknowledged);
+    scan.start(true, true, false);
+    scan.cancel();
+    TEST_ASSERT_EQUAL_INT(int(ScanState::Canceled), int(scan.status().state));
 }

@@ -5,7 +5,10 @@
 
 class CRSFConnector;
 
-#if defined(WMEXTENSION) && defined(WMMULTISWITCH) && defined(TARGET_RX) && defined(PLATFORM_ESP32)
+#if defined(WMEXTENSION) && defined(WMRXTX_ANALOG) && defined(TARGET_TX)
+// Includes local-input configuration menus.
+#define MAX_CRSF_PARAMETERS 96
+#elif defined(WMEXTENSION) && defined(WMMULTISWITCH) && defined(TARGET_RX) && defined(PLATFORM_ESP32)
 // Includes the root, full Multiswitch/ESP-NOW menus and WM information fields.
 #define MAX_CRSF_PARAMETERS 84
 #else

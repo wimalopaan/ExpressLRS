@@ -4,6 +4,7 @@
 
 #ifdef HAS_WM_I2C_INPUTS
 #include "device.h"
+#include "WmI2cScan.h"
 
 extern device_t WmI2cInputs_device;
 
@@ -18,9 +19,16 @@ struct DeviceStatus
     DeviceType type;
     uint8_t address;
     DeviceState state;
+    uint8_t switchMask;
+    uint8_t fallbackMask;
+    uint8_t fallbackConflictMask;
+    uint8_t switchValues[8];
 };
 
 bool deviceStatus(uint8_t index, DeviceStatus &status);
+void startScan();
+void cancelScan();
+ScanStatus scanStatus();
 
 #ifdef WMI2C_ADS1015
 uint8_t analogCount();

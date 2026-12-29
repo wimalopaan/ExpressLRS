@@ -11,6 +11,9 @@
  */
 void EnterBindingModeSafely();
 void scheduleRebootTime(unsigned long inMs);
+#if defined(TARGET_TX) && defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
+void scheduleRebootTimeIfDisarmed(unsigned long inMs);
+#endif
 
 /***
  * TX interface

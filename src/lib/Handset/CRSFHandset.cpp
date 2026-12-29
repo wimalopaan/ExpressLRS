@@ -7,6 +7,9 @@
 #include "helpers.h"
 #include "logging.h"
 #include "WmTxRelay.h"
+#if defined(WM_I2C_DIAGNOSTICS) && defined(HAS_WM_I2C_INPUTS)
+#include "WmI2cDiagnostics.h"
+#endif
 #if defined(WMEXTENSION) && defined(WMESPNOW)
 #include "WmTxEspNow.h"
 #endif
@@ -278,6 +281,9 @@ void CRSFHandset::alignBufferToSync(uint8_t startIdx)
 
 void CRSFHandset::handleInput()
 {
+#if defined(WM_I2C_DIAGNOSTICS) && defined(HAS_WM_I2C_INPUTS)
+    WmI2cDiagnostics::recordUartPending(Port.available());
+#endif
     if (UARTwdt())
     {
         return;
@@ -337,6 +343,9 @@ void CRSFHandset::handleInput()
     {
         DBGLN("UART CRC failure");
         BadPktsCount++;
+#if defined(WM_I2C_DIAGNOSTICS) && defined(HAS_WM_I2C_INPUTS)
+        ++WmI2cDiagnostics::counters().uartCrcErrors;
+#endif
     }
 
     SerialInPacketPtr -= totalLen;
@@ -601,6 +610,9 @@ bool CRSFHandset::UARTwdt()
         // uploaded, it will cause tons of serial errors during the flash writes
         if ((connectionState != wifiUpdate) && (BadPktsCount >= GoodPktsCount || !controllerConnected))
         {
+#if defined(WM_I2C_DIAGNOSTICS) && defined(HAS_WM_I2C_INPUTS)
+            ++WmI2cDiagnostics::counters().uartWatchdogs;
+#endif
             DBGLN("Too many bad UART RX packets!");
 
             if (controllerConnected)

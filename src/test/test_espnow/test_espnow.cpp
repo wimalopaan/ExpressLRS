@@ -430,6 +430,32 @@ void test_rc_and_maximum_crsf_frame_reach_every_peer_once()
     }
 }
 
+void test_multiswitch_broadcast_reaches_all_espnow_peers()
+{
+    join();
+    for (const uint8_t count : {uint8_t(1), uint8_t(2)})
+    {
+        clearReceived();
+        const uint8_t single[] = {CRSF_COMMAND_SWITCH, 0x07, 0, 0, 1};
+        const uint8_t multiple[] = {CRSF_COMMAND_SWITCH, 0x09, 2, 0, 0, 1, 1, 0, 2};
+        const uint8_t *payload = count == 1 ? single : multiple;
+        const uint8_t payloadSize = count == 1 ? sizeof(single) : sizeof(multiple);
+        auto frame = extended(CRSF_FRAMETYPE_COMMAND, CRSF_ADDRESS_BROADCAST,
+                              CRSF_ADDRESS_RADIO_TRANSMITTER, payloadSize + 6);
+        memcpy(frame.data.data() + 5, payload, payloadSize);
+        EspNowProtocol::updateCrc(frame);
+        enqueue(master, frame);
+        run(30000);
+        for (unsigned i = 1; i <= 3; ++i)
+        {
+            TEST_ASSERT_EQUAL_UINT(1, countFrames(i, CRSF_FRAMETYPE_COMMAND));
+            for (const auto &actual : received[i])
+                if (actual.data[2] == CRSF_FRAMETYPE_COMMAND)
+                    TEST_ASSERT_EQUAL_UINT8_ARRAY(frame.data.data(), actual.data.data(), frame.size);
+        }
+    }
+}
+
 void test_relay_preserves_original_sender_slot_without_echo()
 {
     join();
@@ -1950,6 +1976,7 @@ int main()
     RUN_TEST(test_uid_source_and_duplicate_filtering);
     RUN_TEST(test_addressed_parameters_and_aliased_replies_for_all_three_slaves);
     RUN_TEST(test_rc_and_maximum_crsf_frame_reach_every_peer_once);
+    RUN_TEST(test_multiswitch_broadcast_reaches_all_espnow_peers);
     RUN_TEST(test_relay_preserves_original_sender_slot_without_echo);
     RUN_TEST(test_failed_peer_retains_its_messages_without_duplicates_for_other_peers);
     RUN_TEST(test_nonextended_telemetry_and_rc_failsafe);

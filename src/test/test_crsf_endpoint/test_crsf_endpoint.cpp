@@ -163,6 +163,37 @@ void test_ProcessMessage_AddressedToEndpoint_Handled()
     TEST_ASSERT_FALSE(connector3->forwardMessageCalled);
 }
 
+void createPcalSwitchTestFrame(CRSFRouter &router, uint8_t *bytes, uint8_t count);
+
+void test_PcalSwitchBroadcastReachesReceiverAndOtherConnectors()
+{
+    MockEndpoint receiver(CRSF_ADDRESS_CRSF_RECEIVER);
+    router->addEndpoint(&receiver);
+
+    for (uint8_t count = 1; count <= 2; ++count)
+    {
+        uint8_t bytes[CRSF_MAX_PACKET_LEN]{};
+        createPcalSwitchTestFrame(*router, bytes, count);
+        const auto *frame = reinterpret_cast<const crsf_ext_header_t *>(bytes);
+        TEST_ASSERT_EQUAL_UINT8(CRSF_FRAMETYPE_COMMAND, frame->type);
+        TEST_ASSERT_EQUAL_UINT8(CRSF_ADDRESS_BROADCAST, frame->dest_addr);
+        TEST_ASSERT_EQUAL_UINT8(CRSF_ADDRESS_RADIO_TRANSMITTER, frame->orig_addr);
+        TEST_ASSERT_EQUAL_UINT8(CRSF_COMMAND_SWITCH, frame->payload[0]);
+        TEST_ASSERT_EQUAL_HEX8(count == 1 ? 0x07 : 0x09, frame->payload[1]);
+        TEST_ASSERT_EQUAL_UINT8(router->crsf_crc.calc(bytes + 2, frame->frame_size - 1), bytes[frame->frame_size + 1]);
+
+        receiver.reset();
+        connector1->reset();
+        connector2->reset();
+        connector3->reset();
+        router->processMessage(connector1, reinterpret_cast<const crsf_header_t *>(bytes));
+        TEST_ASSERT_TRUE(receiver.handleMessageCalled);
+        TEST_ASSERT_FALSE(connector1->forwardMessageCalled);
+        TEST_ASSERT_TRUE(connector2->forwardMessageCalled);
+        TEST_ASSERT_TRUE(connector3->forwardMessageCalled);
+    }
+}
+
 void test_ProcessMessage_NotAddressedToEndpoint_NotHandled()
 {
     crsf_ext_header_t msg;
@@ -606,6 +637,14 @@ void wmTxI2cSwitchDebouncesAndPreservesThreePositions();
 void wmTxI2cSwitchEncodesSet4AndSet4m();
 void wmTxI2cHealthTracksReadsAndRecovery();
 void wmTxI2cSwitchAcceptsPcal8AddressRanges();
+void wmTxI2cReadUsesSelectedStopAndReportsFailures();
+void wmTxI2cScanProbesOnlyOnRequestAndReportsPartialFailures();
+void wmInputConfigValidatesMappingsAndPinConflicts();
+void wmInputConfigPreservesExistingBoardSpecificPins();
+void wmInputConfigJsonPreservesOtherFieldsAndRejectsBadArrays();
+void wmInputConfigWritesAtomicallyAndKeepsOriginalOnFailure();
+void wmInputConfigMenuStagesEditsDeletesAndConfirmsSave();
+void wmInputConfigPcalOutputUsesOneBasedDisplay();
 void wmTxAnalogMenuKeepsOrderAndCallbacks();
 void wmTxI2cStatusMenuReportsConfiguredDevices();
 void wmTxChannelsWithoutAnalogKeepAllChannels();
@@ -624,6 +663,7 @@ int main()
 {
     UNITY_BEGIN();
     RUN_TEST(test_ProcessMessage_AddressedToEndpoint_Handled);
+    RUN_TEST(test_PcalSwitchBroadcastReachesReceiverAndOtherConnectors);
     RUN_TEST(test_ProcessMessage_NotAddressedToEndpoint_NotHandled);
     RUN_TEST(test_ProcessMessage_AddressedToOther_KnownConnector);
     RUN_TEST(test_ProcessMessage_AddressedToOther_KnownConnector_FromConnector1);
@@ -660,6 +700,14 @@ int main()
     RUN_TEST(wmTxI2cSwitchEncodesSet4AndSet4m);
     RUN_TEST(wmTxI2cHealthTracksReadsAndRecovery);
     RUN_TEST(wmTxI2cSwitchAcceptsPcal8AddressRanges);
+    RUN_TEST(wmTxI2cReadUsesSelectedStopAndReportsFailures);
+    RUN_TEST(wmTxI2cScanProbesOnlyOnRequestAndReportsPartialFailures);
+    RUN_TEST(wmInputConfigValidatesMappingsAndPinConflicts);
+    RUN_TEST(wmInputConfigPreservesExistingBoardSpecificPins);
+    RUN_TEST(wmInputConfigJsonPreservesOtherFieldsAndRejectsBadArrays);
+    RUN_TEST(wmInputConfigWritesAtomicallyAndKeepsOriginalOnFailure);
+    RUN_TEST(wmInputConfigMenuStagesEditsDeletesAndConfirmsSave);
+    RUN_TEST(wmInputConfigPcalOutputUsesOneBasedDisplay);
     RUN_TEST(wmTxAnalogMenuKeepsOrderAndCallbacks);
     RUN_TEST(wmTxI2cStatusMenuReportsConfiguredDevices);
     RUN_TEST(wmTxChannelsWithoutAnalogKeepAllChannels);

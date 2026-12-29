@@ -2,10 +2,13 @@
 #define WMEXTENSION 1
 #define WMRXTX_ANALOG 1
 #define WMI2C_PCAL8 1
+#define WM_I2C_DIAGNOSTICS 1
 
 #include "unity.h"
 #include "CRSFParameters.h"
+#include "WmI2cDiagnostics.h"
 #include "../../lib/ADC/WmI2cInputs.h"
+#include <string>
 #include <vector>
 #if defined(WMESPNOW)
 #include "WmTxEspNow.h"
@@ -24,6 +27,7 @@ static void menuSetGaugeMax(uint16_t v) { gaugeMax = v; }
 static void menuSetGaugeScale(uint16_t v) { gaugeScale = v; }
 
 static std::vector<WmI2cInputs::DeviceStatus> devices;
+static WmI2cInputs::ScanStatus scan;
 
 bool WmI2cInputs::deviceStatus(uint8_t index, DeviceStatus &status)
 {
@@ -32,6 +36,10 @@ bool WmI2cInputs::deviceStatus(uint8_t index, DeviceStatus &status)
     status = devices[index];
     return true;
 }
+
+void WmI2cInputs::startScan() { scan = {ScanState::Running, 0, 0, 0, 0}; }
+void WmI2cInputs::cancelScan() { scan.state = ScanState::Canceled; }
+WmI2cInputs::ScanStatus WmI2cInputs::scanStatus() { return scan; }
 
 class WmMenuFixture
 {
@@ -43,6 +51,7 @@ public:
     };
     std::vector<Entry> entries;
     commandStep_e response = lcsIdle;
+    std::string message;
 
     void registerParameter(void *definition, const parameterHandlerCallback &callback = nullptr, uint8_t parent = 0)
     {
@@ -50,8 +59,9 @@ public:
         item->id = entries.size() + 1;
         entries.push_back({item, callback, parent});
     }
-    void sendCommandResponse(commandParameter *, commandStep_e step, const char *) { response = step; }
+    void sendCommandResponse(commandParameter *, commandStep_e step, const char *text) { response = step; message = text; }
     void registerWmAnalogParameters();
+    void registerWmInputConfigParameters(uint8_t) {}
     void refreshWmI2cStatus(uint8_t parameterId);
 };
 
@@ -73,11 +83,14 @@ void wmTxAnalogMenuKeepsOrderAndCallbacks()
     endpoint.registerWmAnalogParameters();
     const char *names[] = {"Analog Inputs / Gauge", "Start calibration", "Analog Deadband",
                            "Analog Filter", "Gauge min", "Gauge max", "Gauge scale"};
-    TEST_ASSERT_EQUAL_UINT(7, endpoint.entries.size());
-    for (unsigned i = 0; i < endpoint.entries.size(); ++i) {
+    TEST_ASSERT_EQUAL_UINT(12, endpoint.entries.size());
+    for (unsigned i = 0; i < 7; ++i) {
         TEST_ASSERT_EQUAL_STRING(names[i], endpoint.entries[i].item->name);
         TEST_ASSERT_EQUAL_UINT8(i == 0 ? 0 : endpoint.entries[0].item->id, endpoint.entries[i].parent);
     }
+    TEST_ASSERT_EQUAL_STRING("I2C Status", endpoint.entries[7].item->name);
+    TEST_ASSERT_EQUAL_STRING("I2C scan", endpoint.entries[8].item->name);
+    TEST_ASSERT_EQUAL_STRING("ACK addresses", endpoint.entries[9].item->name);
     auto &command = endpoint.entries[1];
     calibrating = false;
 #if defined(WMESPNOW)
@@ -103,7 +116,7 @@ void wmTxAnalogMenuKeepsOrderAndCallbacks()
     command.callback(command.item, lcsCancel);
     TEST_ASSERT_EQUAL_INT(lcsIdle, endpoint.response);
 
-    for (unsigned i = 2; i < endpoint.entries.size(); ++i)
+    for (unsigned i = 2; i < 7; ++i)
         endpoint.entries[i].callback(endpoint.entries[i].item, 7);
     TEST_ASSERT_EQUAL_UINT16(7, deadband);
     TEST_ASSERT_EQUAL_UINT16(7, filter);
@@ -119,7 +132,8 @@ void wmTxI2cStatusMenuReportsConfiguredDevices()
                {DeviceType::Pcal8, 0x20, DeviceState::NoResponse}};
     WmMenuFixture endpoint;
     endpoint.registerWmAnalogParameters();
-    TEST_ASSERT_EQUAL_UINT(10, endpoint.entries.size());
+    scan = {};
+    TEST_ASSERT_EQUAL_UINT(14, endpoint.entries.size());
     auto &folder = endpoint.entries[7];
     auto &ads = endpoint.entries[8];
     auto &pcal = endpoint.entries[9];
@@ -135,6 +149,60 @@ void wmTxI2cStatusMenuReportsConfiguredDevices()
     auto pcalValue = reinterpret_cast<stringParameter *>(pcal.item);
     TEST_ASSERT_EQUAL_STRING("Checking", adsValue->value);
     TEST_ASSERT_EQUAL_STRING("No response", pcalValue->value);
+    auto &scanCommand = endpoint.entries[10];
+    auto &scanResult = endpoint.entries[11];
+    TEST_ASSERT_EQUAL_STRING("I2C scan", scanCommand.item->name);
+    TEST_ASSERT_EQUAL_STRING("ACK addresses", scanResult.item->name);
+    TEST_ASSERT_EQUAL_UINT8(folder.item->id, scanCommand.parent);
+    TEST_ASSERT_EQUAL_UINT8(folder.item->id, scanResult.parent);
+    endpoint.refreshWmI2cStatus(scanResult.item->id);
+    auto scanValue = reinterpret_cast<stringParameter *>(scanResult.item);
+    TEST_ASSERT_EQUAL_STRING("Not scanned", scanValue->value);
+    scanCommand.callback(scanCommand.item, lcsClick);
+    TEST_ASSERT_EQUAL_INT(lcsExecuting, endpoint.response);
+    scan = {ScanState::Running, (1UL << 0) | (1UL << 16), 17, 0, 0};
+    endpoint.refreshWmI2cStatus(scanResult.item->id);
+    TEST_ASSERT_EQUAL_STRING("Scanning 17/24 ACK: 20 48", scanValue->value);
+    scan.state = ScanState::Complete;
+    scan.acknowledged |= 1UL << 20;
+    scanCommand.callback(scanCommand.item, lcsQuery);
+    TEST_ASSERT_EQUAL_INT(lcsIdle, endpoint.response);
+    TEST_ASSERT_EQUAL_STRING("See ACK addresses", endpoint.message.c_str());
+    endpoint.refreshWmI2cStatus(scanResult.item->id);
+    TEST_ASSERT_EQUAL_STRING("Complete ACK: 20 48 70", scanValue->value);
+    scan = {ScanState::Error, 1, 2, 0x21, 5};
+    endpoint.refreshWmI2cStatus(scanResult.item->id);
+    TEST_ASSERT_EQUAL_STRING("Error 5 @21 partial ACK: 20", scanValue->value);
+    scan = {ScanState::Complete, 0xffffff, 24, 0, 0};
+    endpoint.refreshWmI2cStatus(scanResult.item->id);
+    TEST_ASSERT_EQUAL_STRING("Complete ACK: 20 21 22 23 24 25 26 27 38 39 3A 3B 3C 3D 3E 3F 48 49 4A 4B 70 71 72 73", scanValue->value);
+    scanCommand.callback(scanCommand.item, lcsClick);
+    scanCommand.callback(scanCommand.item, lcsCancel);
+    TEST_ASSERT_EQUAL_INT(lcsIdle, endpoint.response);
+    TEST_ASSERT_EQUAL_INT(int(ScanState::Canceled), int(scan.state));
+
+    auto &diagnostics = endpoint.entries[12];
+    TEST_ASSERT_EQUAL_STRING("I2C/UART diag", diagnostics.item->name);
+    TEST_ASSERT_EQUAL_UINT8(folder.item->id, diagnostics.parent);
+    WmI2cDiagnostics::counters() = {};
+    WmI2cDiagnostics::recordI2c(1250, true, 0x20, 0x00, 'R', 0, 1, 1);
+    WmI2cDiagnostics::recordI2c(300, false, 0x21, 0x43, 'W', 2, -1, 0);
+    WmI2cDiagnostics::recordUartPending(20);
+    WmI2cDiagnostics::recordUartPending(8);
+    WmI2cDiagnostics::counters().uartCrcErrors = 3;
+    WmI2cDiagnostics::counters().uartWatchdogs = 2;
+    endpoint.refreshWmI2cStatus(diagnostics.item->id);
+    auto diagValue = reinterpret_cast<stringParameter *>(diagnostics.item);
+    TEST_ASSERT_EQUAL_STRING("us:1250 err:1 crc:3 wdt:2 rx:20", diagValue->value);
+    auto &slow = endpoint.entries[13];
+    TEST_ASSERT_EQUAL_STRING("I2C slowest", slow.item->name);
+    TEST_ASSERT_EQUAL_UINT8(folder.item->id, slow.parent);
+    endpoint.refreshWmI2cStatus(slow.item->id);
+    auto slowValue = reinterpret_cast<stringParameter *>(slow.item);
+    TEST_ASSERT_EQUAL_STRING("us:1250 R a:20 reg:00 tx:0 rx:1/1", slowValue->value);
+    WmI2cDiagnostics::recordI2c(2000, false, 0x20, 0x44, 'S', 5, -1, 1);
+    endpoint.refreshWmI2cStatus(slow.item->id);
+    TEST_ASSERT_EQUAL_STRING("us:2000 S a:20 reg:44 tx:5 rx:-1/1", slowValue->value);
 
     devices[0].state = DeviceState::Lost;
     devices[1].state = DeviceState::Inactive;
@@ -143,6 +211,21 @@ void wmTxI2cStatusMenuReportsConfiguredDevices()
     TEST_ASSERT_EQUAL_STRING("No response", pcalValue->value);
     endpoint.refreshWmI2cStatus(pcal.item->id);
     TEST_ASSERT_EQUAL_STRING("Local inputs inactive", pcalValue->value);
+    devices[1].state = DeviceState::Online;
+    devices[1].switchMask = 0xff;
+    devices[1].fallbackMask = 0xfc;
+    devices[1].fallbackConflictMask = 1 << 7;
+    devices[1].switchValues[0] = 0;
+    devices[1].switchValues[1] = 2;
+    devices[1].switchValues[3] = 1;
+    endpoint.refreshWmI2cStatus(pcal.item->id);
+    TEST_ASSERT_EQUAL_STRING("OK P0:0 P1:2 P2:F0 P3:F1 P4:F0 P5:F0 P6:F0 P7:F?", pcalValue->value);
+    devices[1].state = DeviceState::Inactive;
+    endpoint.refreshWmI2cStatus(pcal.item->id);
+    TEST_ASSERT_EQUAL_STRING("Local inputs inactive P0:0 P1:2 P2:F0 P3:F1 P4:F0 P5:F0 P6:F0 P7:F?", pcalValue->value);
+    devices[1].switchMask = (1 << 0) | (1 << 3);
+    endpoint.refreshWmI2cStatus(pcal.item->id);
+    TEST_ASSERT_EQUAL_STRING("Local inputs inactive P0:0 P3:F1", pcalValue->value);
     devices[0].state = DeviceState::Online;
     endpoint.refreshWmI2cStatus(ads.item->id);
     TEST_ASSERT_EQUAL_STRING("OK", adsValue->value);

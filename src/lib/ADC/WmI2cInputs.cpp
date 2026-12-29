@@ -6,6 +6,11 @@
 #include "logging.h"
 #include "options.h"
 #include "WmI2cInputValues.h"
+#include "WmI2cRead.h"
+#include "WmAnalogArming.h"
+#ifdef WM_I2C_DIAGNOSTICS
+#include "WmI2cDiagnostics.h"
+#endif
 #ifdef WMESPNOW
 #include "WmTxEspNow.h"
 #endif
@@ -32,27 +37,42 @@ bool due(uint32_t now, uint32_t time)
 
 bool writeRegister(uint8_t address, uint8_t reg, uint16_t value, bool word = false)
 {
+#ifdef WM_I2C_DIAGNOSTICS
+    const uint32_t started = micros();
+#endif
     Wire.beginTransmission(address);
     Wire.write(reg);
     if (word)
         Wire.write(value >> 8);
     Wire.write(value & 0xff);
-    return Wire.endTransmission() == 0;
+    const uint8_t txResult = Wire.endTransmission();
+    const bool ok = txResult == 0;
+#ifdef WM_I2C_DIAGNOSTICS
+    WmI2cDiagnostics::recordI2c(micros() - started, ok, address, reg, 'W', txResult, -1, 0);
+#endif
+    return ok;
 }
 
 bool readRegister(uint8_t address, uint8_t reg, uint16_t &value, uint8_t bytes)
 {
-    Wire.beginTransmission(address);
-    Wire.write(reg);
-    if (Wire.endTransmission(false) != 0 || Wire.requestFrom(address, bytes) != bytes)
-        return false;
-    value = Wire.read();
-    if (bytes == 2)
-        value = (value << 8) | Wire.read();
-    return true;
+#ifdef WM_I2C_DIAGNOSTICS
+    const uint32_t started = micros();
+#endif
+#if defined(WM_I2C_DIAGNOSTICS) && defined(WM_I2C_DIAGNOSTICS_STOP) && defined(WMI2C_PCAL8)
+    const bool stopBeforeRead = stopForPcalRead(address, true);
+#else
+    const bool stopBeforeRead = false;
+#endif
+    const auto result = readRegisterValue(Wire, address, reg, bytes, stopBeforeRead, value);
+#ifdef WM_I2C_DIAGNOSTICS
+    WmI2cDiagnostics::recordI2c(micros() - started, result.ok, address, reg,
+                                 stopBeforeRead ? 'S' : 'R', result.txResult, result.received, bytes);
+#endif
+    return result.ok;
 }
 
 bool enabled = false;
+AddressScan addressScan;
 
 bool localInputsActive()
 {
@@ -220,6 +240,7 @@ struct SwitchSource
     uint8_t group;
     uint8_t shift;
     uint8_t fallback;
+    uint8_t pin;
 };
 struct GroupMapping
 {
@@ -273,7 +294,7 @@ void loadSwitches()
         auto &dev = pcal[chip];
         dev.address = address;
         dev.mask |= 1U << input;
-        switchSources[switchSourceCount++] = {&dev.inputs[input], g, uint8_t(2 * slot), uint8_t(fallback)};
+        switchSources[switchSourceCount++] = {&dev.inputs[input], g, uint8_t(2 * slot), uint8_t(fallback), uint8_t(input)};
     }
     enabled |= switchSourceCount != 0;
 }
@@ -297,7 +318,7 @@ void sendSwitches(uint32_t now)
     {
         const auto &source = switchSources[i];
         const auto &sample = source.input->sample;
-        snapshot[source.group].word |= (sample.fresh(now) ? sample.value : source.fallback) << source.shift;
+        snapshot[source.group].word |= switchValue(sample, source.fallback, now) << source.shift;
     }
     bool changed = !sent || now - lastSend >= switchRefreshMs;
     for (uint8_t i = 0; i < groupCount; ++i)
@@ -306,11 +327,7 @@ void sendSwitches(uint32_t now)
         return;
 
     uint8_t bytes[CRSF_MAX_PACKET_LEN];
-    auto *frame = reinterpret_cast<crsf_ext_header_t *>(bytes);
-    const uint8_t payloadLength = encodeSwitchPayload(frame->payload, snapshot, groupCount);
-    const uint8_t size = CRSF_EXT_FRAME_SIZE(payloadLength);
-    crsfRouter.SetExtendedHeaderAndCrc(frame, CRSF_FRAMETYPE_COMMAND, size,
-                                      CRSF_ADDRESS_CRSF_RECEIVER, CRSF_ADDRESS_RADIO_TRANSMITTER);
+    encodeSwitchFrame(crsfRouter, bytes, snapshot, groupCount);
     otaConnector.forwardMessage(reinterpret_cast<const crsf_header_t *>(bytes));
     for (uint8_t i = 0; i < groupCount; ++i)
         previous[i] = snapshot[i].word;
@@ -339,16 +356,23 @@ bool initialize()
         Wire.setClockStretchLimit(1000);
 #endif
     }
-    return enabled;
+    return true;
 }
 
 int start()
 {
-    return enabled ? DURATION_IMMEDIATELY : DURATION_NEVER;
+    return DURATION_IMMEDIATELY;
 }
 
 int poll()
 {
+    if (addressScan.status().state == ScanState::Running)
+    {
+        addressScan.poll(Wire, i2c_enabled, localInputsActive(), WmAnalogArming::activeArmed(millis()));
+        return 1;
+    }
+    if (!enabled)
+        return 20;
     if (!localInputsActive())
         return 20;
     const uint32_t now = millis();
@@ -392,9 +416,33 @@ bool deviceStatus(uint8_t index, DeviceStatus &status)
 #ifdef WMI2C_PCAL8
     for (const auto &dev : pcal)
         if (reportDevice(dev.mask, dev.health, DeviceType::Pcal8, dev.address, index, now, status))
+        {
+            for (uint8_t i = 0; i < switchSourceCount; ++i)
+            {
+                const auto &source = switchSources[i];
+                if (source.input == &dev.inputs[source.pin])
+                    recordSwitchStatus(status, source.pin, source.input->sample, source.fallback, now);
+            }
             return true;
+        }
 #endif
     return false;
+}
+
+void startScan()
+{
+    addressScan.start(i2c_enabled, !firmwareOptions.is_airport && localInputsActive(),
+                      WmAnalogArming::activeArmed(millis()));
+}
+
+void cancelScan()
+{
+    addressScan.cancel();
+}
+
+ScanStatus scanStatus()
+{
+    return addressScan.status();
 }
 
 #ifdef WMI2C_ADS1015

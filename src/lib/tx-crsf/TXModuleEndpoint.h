@@ -67,6 +67,7 @@ protected:
 private:
 #if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
     void registerWmAnalogParameters();
+    void registerWmInputConfigParameters(uint8_t parent);
 #ifdef HAS_WM_I2C_INPUTS
     void refreshWmI2cStatus(uint8_t parameterId);
 #endif
