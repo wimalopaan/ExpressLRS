@@ -30,7 +30,7 @@ inline void registerStandaloneDevices(bool) {}
 inline bool setupBridgeSerial(Stream *&, Stream *&) { return false; }
 #endif
 
-#if defined(TARGET_TX) && defined(WMEXTENSION) && defined(WMESPNOW) && defined(WMRXTX_ANALOG)
+#if defined(TARGET_TX) && defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
 bool takeReadyInput();
 #else
 inline bool takeReadyInput() { return false; }

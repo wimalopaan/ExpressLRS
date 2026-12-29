@@ -29,6 +29,15 @@ device_affinity_t *registeredDevices;
 uint8_t registeredCount;
 uint32_t lastEvent;
 unsigned events;
+bool localConfigured = true;
+unsigned fallbackCalls;
+}
+
+namespace WmAnalog
+{
+bool configured() { return localConfigured; }
+std::atomic<bool> readyFlag{false};
+void applyRemoteFallback(uint8_t) { ++fallbackCalls; }
 }
 
 bool isArmed;
@@ -87,8 +96,7 @@ void wmTxLifecycleSelectsModeAndDevices()
 
 void wmTxLifecycleUpdatesArmingOnlyOnChanges()
 {
-    using WmTxBridge::StartupSource;
-    WmTxEspNow::startup.source.store(StartupSource::Wireless);
+    WmLifecycleTestArming::serialState().invalidate();
     WmLifecycleTestArming::wirelessState().observe(false, 10);
     events = 0;
     WmTxLifecycle::updateArming(10);
@@ -104,6 +112,13 @@ void wmTxLifecycleUpdatesArmingOnlyOnChanges()
     WmTxLifecycle::updateArming(112);
     TEST_ASSERT_FALSE(isArmed);
     TEST_ASSERT_EQUAL_UINT(2, events);
+
+    WmLifecycleTestArming::sourceChanged(WmLifecycleTestArming::RcInput::Wireless);
+    fallbackCalls = 0;
+    WmTxLifecycle::updateArming(212);
+    TEST_ASSERT_EQUAL_UINT(1, fallbackCalls);
+    WmTxLifecycle::updateArming(213);
+    TEST_ASSERT_EQUAL_UINT(1, fallbackCalls);
 }
 
 void wmTxLifecycleConfiguresOnlyBridgeSerial()
@@ -129,14 +144,9 @@ void wmTxLifecycleStartsReadyInputOnce()
 {
     using WmTxBridge::StartupSource;
     connectionState = disconnected;
-    WmTxEspNow::startup.source.store(StartupSource::Wireless);
-    WmTxEspNow::wirelessRcMicros.store(0);
-    WmTxEspNow::analogReady.store(false);
+    WmAnalog::readyFlag.store(false);
     TEST_ASSERT_FALSE(WmTxLifecycle::takeReadyInput());
-    WmTxEspNow::startup.source.store(StartupSource::Analog);
-    TEST_ASSERT_FALSE(WmTxLifecycle::takeReadyInput());
-    WmTxEspNow::startup.source.store(StartupSource::Wireless);
-    WmTxEspNow::wirelessRcMicros.store(123);
+    WmAnalog::readyFlag.store(true);
     connectionState = wifiUpdate;
     TEST_ASSERT_FALSE(WmTxLifecycle::takeReadyInput());
     connectionState = disconnected;

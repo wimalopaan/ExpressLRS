@@ -111,8 +111,8 @@ void wmTxChannelsPreserveArmingOverridesAndAnalogOwnership()
     fixture.RcPacketToChannelsData((const crsf_header_t *)frame, 0, WmAnalogArming::RcInput::Other);
     TEST_ASSERT_TRUE(isArmed);
     TEST_ASSERT_TRUE(WmAnalogArming::serialState().armed(50));
-    TEST_ASSERT_EQUAL_UINT32(values[0], ChannelData[0]);
-    TEST_ASSERT_EQUAL_UINT32(values[1], ChannelData[1]);
+    TEST_ASSERT_EQUAL_UINT32(77, ChannelData[0]);
+    TEST_ASSERT_EQUAL_UINT32(77, ChannelData[1]);
     const uint32_t firstChannel = ChannelData[0];
     values[0] = 700;
     makeFrame(frame, values, true);
@@ -120,6 +120,17 @@ void wmTxChannelsPreserveArmingOverridesAndAnalogOwnership()
     TEST_ASSERT_FALSE(isArmed);
     TEST_ASSERT_FALSE(WmAnalogArming::serialState().armed(50));
     TEST_ASSERT_EQUAL_UINT32(firstChannel, ChannelData[0]);
+
+    fixture.RcPacketToChannelsData((const crsf_header_t *)frame, 0, WmAnalogArming::RcInput::Wireless);
+    TEST_ASSERT_EQUAL_UINT32(firstChannel, ChannelData[0]);
+    TEST_ASSERT_EQUAL_UINT32(values[3], ChannelData[3]);
+    WmAnalog::setRemoteFallback(9, CRSF_CHANNEL_VALUE_STD_MAX);
+    WmAnalog::applyRemoteFallback(3);
+    TEST_ASSERT_EQUAL_UINT32(firstChannel, ChannelData[0]);
+    TEST_ASSERT_EQUAL_UINT32(CRSF_CHANNEL_VALUE_STD_MIN, ChannelData[4]);
+    TEST_ASSERT_EQUAL_UINT32(CRSF_CHANNEL_VALUE_STD_MAX, ChannelData[9]);
+    TEST_ASSERT_EQUAL_UINT32(CRSF_CHANNEL_VALUE_MID, ChannelData[31]);
+    WmAnalog::setRemoteFallback(9, CRSF_CHANNEL_VALUE_MID);
 #if defined(WMESPNOW)
     WmTxEspNow::startup.begin(true, 50);
     TEST_ASSERT_TRUE(WmAnalogWifi::commandSourceAllowed(true, false));

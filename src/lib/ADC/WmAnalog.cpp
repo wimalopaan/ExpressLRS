@@ -9,6 +9,8 @@
 #include "../AnalogVbat/median.h"
 #include "config.h"
 #include "PWM.h"
+#include "WmAnalogArming.h"
+#include <atomic>
 #if defined(PLATFORM_ESP32)
 #include "esp_adc_cal.h"
 #endif
@@ -18,6 +20,9 @@
 static int analogDead = 2;
 static int analogFilterCenti = 90;
 static volatile int analogReadings[MAX_ADC_CHANNELS];
+std::atomic<bool> WmAnalog::readyFlag{false};
+
+void WmAnalog::setReady() { readyFlag.store(true); }
 
 static int gpioInputCount()
 {
@@ -27,12 +32,59 @@ static int gpioInputCount()
 #ifdef WMI2C_ADS1015
 static bool adsFresh[MAX_ADC_CHANNELS];
 static uint16_t adsCalibrating;
+#endif
 
 uint8_t WmAnalog::localInputCount()
 {
-    return gpioInputCount() + WmI2cInputs::analogCount();
-}
+    int count = gpioInputCount();
+#ifdef WMI2C_ADS1015
+    count += WmI2cInputs::analogCount();
 #endif
+    return count;
+}
+
+bool WmAnalog::configured()
+{
+    if (gpioInputCount())
+        return true;
+#ifdef WMI2C_ADS1015
+    return hardware_int(HARDWARE_i2c_analog_count) >= 3;
+#else
+    return false;
+#endif
+}
+
+bool WmAnalog::wifiCompatible()
+{
+#if defined(PLATFORM_ESP32) && defined(WMESPNOW)
+    for (int ch = 0; ch < gpioInputCount(); ++ch) {
+        const int channel = digitalPinToAnalogChannel(GPIO_PIN_ADC_INPUTS[ch]);
+        if (channel >= SOC_ADC_MAX_CHANNEL_NUM) {
+            ERRLN("WM analog: ADC2 pin %d cannot be used with Wi-Fi", GPIO_PIN_ADC_INPUTS[ch]);
+            return false;
+        }
+    }
+#endif
+    return true;
+}
+
+static std::atomic<uint16_t> remoteFallback[CRSF_NUM_CHANNELS + CRSF_EXTRA_CHANNELS];
+
+void WmAnalog::setRemoteFallback(uint8_t channel, uint16_t value)
+{
+    if (channel < CRSF_NUM_CHANNELS + CRSF_EXTRA_CHANNELS)
+        remoteFallback[channel].store(std::max<int>(CRSF_CHANNEL_VALUE_STD_MIN,
+            std::min<int>(CRSF_CHANNEL_VALUE_STD_MAX, value)), std::memory_order_relaxed);
+}
+
+void WmAnalog::applyRemoteFallback(uint8_t firstChannel)
+{
+    for (int ch = std::max<int>(localInputCount(), firstChannel); ch < CRSF_NUM_CHANNELS + CRSF_EXTRA_CHANNELS; ++ch) {
+        const uint16_t value = remoteFallback[ch].load(std::memory_order_relaxed);
+        ChannelData[ch] = value ? value :
+            (ch == 2 || ch == 4 ? CRSF_CHANNEL_VALUE_STD_MIN : CRSF_CHANNEL_VALUE_MID);
+    }
+}
 
 struct Gauge {
     int channel = -1;
@@ -67,8 +119,11 @@ bool WmAnalog::initialize()
 
 void startInputCalibration()
 {
+    if (!WmAnalog::ready() || InBindingMode ||
+        WmAnalogArming::activeArmed(millis()) || connectionState >= wifiUpdate)
+        return;
     calibState.counter = CALIBRATION_TIMEOUT_MS / ADC_READING_PERIOD_MS;
-    for (int ch = 0; ch < (CRSF_NUM_CHANNELS + CRSF_EXTRA_CHANNELS); ++ch) {
+    for (int ch = 0; ch < WmAnalog::localInputCount(); ++ch) {
         ChannelData[ch] = CRSF_CHANNEL_VALUE_MID;
     }
     const int gpioChannels = gpioInputCount();
@@ -152,10 +207,7 @@ bool WmAnalog::start()
         for (int ch = gpioChannels; ch < localChannels; ++ch)
             ChannelData[ch] = WmI2cInputs::analogFallback(ch - gpioChannels);
 #endif
-        // Defaults for the channels not driven by the ADC, until the handset delivers them.
-        for (int ch = localChannels; ch < (CRSF_NUM_CHANNELS + CRSF_EXTRA_CHANNELS); ++ch) {
-            ChannelData[ch] = CRSF_CHANNEL_VALUE_MID;
-        }
+        applyRemoteFallback();
 
 #if defined(PLATFORM_ESP32)
         analogReadResolution(12);
@@ -267,12 +319,12 @@ void WmAnalog::sample(bool initial)
                     ChannelData[ch] = CRSF_CHANNEL_VALUE_STD_MIN;
                 }
             }
-#ifdef WMI2C_ADS1015
-            for (int ch = maxAdcChannels; ch < localChannels; ++ch)
-                if (adsFresh[ch])
-                    ChannelData[ch] = analogToCrsf(ch, analogReadings[ch]);
-#endif
         }
+#ifdef WMI2C_ADS1015
+        for (int ch = maxAdcChannels; ch < localChannels; ++ch)
+            if (adsFresh[ch])
+                ChannelData[ch] = analogToCrsf(ch, analogReadings[ch]);
+#endif
         if (gauge.channel >= 0) {
             const int gaugeD = vbatMillis - gauge.lowMillis;
             if (gaugeD <= 0) {

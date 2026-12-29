@@ -3,6 +3,8 @@
 
 #include "TXModuleEndpoint.h"
 #include "WmAnalog.h"
+#include "WmAnalogArming.h"
+#include "config.h"
 #ifdef HAS_WM_I2C_INPUTS
 #include <stdio.h>
 #include "WmI2cInputs.h"
@@ -47,6 +49,33 @@ static int8Parameter luaGaugeScale = {
     30, 1, 250,
     STR_EMPTYSPACE
 };
+static selectionParameter luaAutoArm = {
+    {"Auto-Arm", CRSF_TEXT_SELECTION}, 1, "Always;Remote", STR_EMPTYSPACE
+};
+static folderParameter luaRemoteLossFolder = {{"Remote loss", CRSF_FOLDER}};
+static int8Parameter luaRemoteLossChannel = {
+    {"Channel", CRSF_UINT8}, 1, 1, WM_TX_FALLBACK_CHANNELS, STR_EMPTYSPACE
+};
+static int16Parameter luaRemoteLossValue = {
+    {"Fallback", CRSF_UINT16},
+    {{htobe16(CRSF_CHANNEL_VALUE_MID), htobe16(CRSF_CHANNEL_VALUE_STD_MIN), htobe16(CRSF_CHANNEL_VALUE_STD_MAX)}},
+    STR_EMPTYSPACE
+};
+
+void refreshWmSafetyParameters()
+{
+    luaAutoArm.value = config.GetAutoArm() ? 0 : 1;
+    const uint8_t channel = luaRemoteLossChannel.properties.u.value;
+    if (channel >= 1 && channel <= WM_TX_FALLBACK_CHANNELS)
+        luaRemoteLossValue.properties.u.value = htobe16(config.GetRemoteLossFallback(channel - 1));
+}
+
+static bool canEditSafetySettings()
+{
+    const uint32_t now = millis();
+    return !WmAnalogArming::activeArmed(now) ||
+           (config.GetAutoArm() && WmAnalogArming::remoteDisarmed(now));
+}
 
 #ifdef HAS_WM_I2C_INPUTS
 namespace
@@ -207,13 +236,27 @@ void TXModuleEndpoint::registerWmAnalogParameters()
             return;
         }
 #endif
+        if ((step == lcsClick || step == lcsConfirmed) && WmAnalogArming::activeArmed(millis()))
+        {
+            sendCommandResponse(cmd, lcsIdle, "Disarm active CRSF input");
+            return;
+        }
+        if ((step == lcsClick || step == lcsConfirmed) &&
+            (!WmAnalog::ready() || InBindingMode || connectionState >= wifiUpdate))
+        {
+            sendCommandResponse(cmd, lcsIdle, "Calibration unavailable");
+            return;
+        }
         switch(step) {
         case lcsClick:
             sendCommandResponse(cmd, lcsAskConfirm, "Start calibration?");
             break;
         case lcsConfirmed:
-            sendCommandResponse(cmd, lcsExecuting, "Move sources");
             startInputCalibration();
+            if (isInputCalbrationRunning())
+                sendCommandResponse(cmd, lcsExecuting, "Move sources");
+            else
+                sendCommandResponse(cmd, lcsIdle, "Calibration unavailable");
             break;
         case lcsCancel:
             sendCommandResponse(cmd, lcsIdle, STR_EMPTYSPACE);
@@ -289,5 +332,31 @@ void TXModuleEndpoint::registerWmAnalogParameters()
     registerParameter(&luaI2cSlow, nullptr, luaI2cFolder.common.id);
 #endif
 #endif
+    luaAutoArm.value = config.GetAutoArm() ? 0 : 1;
+    luaRemoteLossChannel.properties.u.value = 1;
+    luaRemoteLossValue.properties.u.value = htobe16(config.GetRemoteLossFallback(0));
+    registerParameter(&luaAutoArm, [](propertiesCommon *, int32_t arg) {
+        if (arg < 0 || arg > 1 || !canEditSafetySettings())
+            return;
+        config.SetAutoArm(arg == 0);
+        WmAnalogArming::setPolicy(arg == 0 ? WmAnalogArming::Policy::Always :
+                                           WmAnalogArming::Policy::Remote);
+        luaAutoArm.value = arg;
+    }, luaAnalogFolder.common.id);
+    registerParameter(&luaRemoteLossFolder, nullptr, luaAnalogFolder.common.id);
+    registerParameter(&luaRemoteLossChannel, [](propertiesCommon *, int32_t arg) {
+        if (arg < 1 || arg > WM_TX_FALLBACK_CHANNELS)
+            return;
+        luaRemoteLossChannel.properties.u.value = arg;
+        luaRemoteLossValue.properties.u.value = htobe16(config.GetRemoteLossFallback(arg - 1));
+    }, luaRemoteLossFolder.common.id);
+    registerParameter(&luaRemoteLossValue, [](propertiesCommon *, int32_t arg) {
+        if (arg < CRSF_CHANNEL_VALUE_STD_MIN || arg > CRSF_CHANNEL_VALUE_STD_MAX ||
+            !canEditSafetySettings())
+            return;
+        config.SetRemoteLossFallback(luaRemoteLossChannel.properties.u.value - 1, arg);
+        WmAnalog::setRemoteFallback(luaRemoteLossChannel.properties.u.value - 1, arg);
+        luaRemoteLossValue.properties.u.value = htobe16(arg);
+    }, luaRemoteLossFolder.common.id);
 }
 #endif

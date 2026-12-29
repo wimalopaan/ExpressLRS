@@ -126,7 +126,10 @@ Do not commit real binding phrases or Wi-Fi credentials.
 
 `ELRS_DEVICE_NAME` is a build environment variable, not a checkbox. Use the
 PlatformIO example above to set a custom CRSF base name. The input must not be
-blank and can be at most 16 UTF-8 bytes long. A receiver build with
+blank and can be at most 16 UTF-8 bytes long. This applies to TX and RX builds,
+including an ESP-NOW RX master. On ESP-NOW receivers, a saved `ESP-NOW → Device
+Name` takes precedence; clear and save it, then restart, to use the build name.
+A receiver build with
 `-DWMESPNOW_SLAVE` appends a space followed by `Slave` to the device name,
 even when `ELRS_DEVICE_NAME` is not set. The example appears as
 `C3 Switch Slave`. To fit the full name in 16 bytes, the firmware shortens
@@ -153,7 +156,7 @@ build for its role.
 | TX | complete | `WMESPNOW` | TX master for a bridge; serial CRSF has priority.
 | TX | complete | `WMESPNOW`, `WMESPNOW_BRIDGE` | Also a TX master; the complete RF layout selects TX rather than bridge.
 | TX, ESP32 RX-as-TX | complete | `WMRXTX_ANALOG` | Local analog inputs, without ESP-NOW.
-| TX, ESP32 RX-as-TX | complete | `WMESPNOW`, `WMRXTX_ANALOG` | TX master with startup selection between bridge channels and local analog inputs.
+| TX, ESP32 RX-as-TX | complete | `WMESPNOW`, `WMRXTX_ANALOG` | TX master with local inputs and optional bridge channels.
 | TX, USB bridge | no RF pins | `WMESPNOW`, `WMESPNOW_BRIDGE` | Control slave; searches for a TX or RX master.
 |===
 
@@ -162,11 +165,12 @@ requires it on a TX target. A TX with `WMESPNOW` and no RF layout is invalid
 without `WMESPNOW_BRIDGE`. With `WMMULTISWITCH`, a suitable RX slave can also
 use direct CRSF UART.
 
-On an ESP32 RX-as-TX with `WMESPNOW` and `WMRXTX_ANALOG`, normal TX operation
-outside AirPort waits three seconds at startup for a registered bridge and a
-valid base RC frame. If both arrive, wireless is selected; otherwise Wi-Fi is
-stopped and analog is selected. The choice remains fixed until reboot; a
-later bridge loss does not automatically switch to analog.
+On an ESP32 RX-as-TX with `WMESPNOW` and `WMRXTX_ANALOG`, configured local
+analog inputs take priority on their assigned RC channels. Serial CRSF or a
+bridge can supply the other channels; serial CRSF has priority when both are
+valid. With local analog inputs configured, the transmitter continues after
+bridge loss. Remote-only channels then use their configured fallback values.
+These must be set and checked for the model before operation.
 
 A slave build selects its mode at startup based on `hardware.json`. If *all*
 RF pin assignments are absent, ESP-NOW is the default. A complete RF layout
@@ -479,6 +483,20 @@ and drive a PWM voltage gauge via `gauge_pwm`. In the **Analog Inputs /
 Gauge** Lua folder, configure the dead zone, filter, and gauge, then select
 **Start calibration**. Move the inputs over their full range during
 calibration so the endpoints can be saved.
+With ESP-NOW active, use only ADC pins that work reliably with Wi-Fi on the
+specific ESP32; in particular, ADC2 is not usable alongside Wi-Fi on all
+variants.
+
+In the same menu, **Auto-Arm** set to `Always` keeps the transmitter's armed
+status set. With `Remote`, it follows a valid serial or ESP-NOW RC source and
+defaults to armed without valid RC data. This is not a separate arm command
+to the flight controller. A verified disarmed RC source is required to edit
+these settings, including changing `Always` back to `Remote`.
+
+Under **Remote loss**, select a channel and fallback value for channels not
+assigned to local inputs. Channels 3 and 5 default to minimum; the others
+default to center. These are not universally safe values and must be checked
+for the model. A failed ADS continues to use its own `i2c_analog` fallback.
 
 For I2C controls, enable `WMI2C_ADS1015` for ADS1015 analog inputs or
 `WMI2C_PCAL8` for PCAL switch inputs in addition to `WMRXTX_ANALOG`.
@@ -488,3 +506,7 @@ bus. `i2c_analog` entries have the form
 the form `[7-bit PCAL address, pin, MultiSwitch group, slot, position]`.
 The safe CRSF value is normally in the 172–1811 range. Position codes are
 `0` for center, `1` for GND, and `2` for 3.3 V.
+PCAL switches remain active with a bridge. On shared MultiSwitch addresses,
+local outputs take precedence; other outputs come from the RC source and turn
+off without valid remote RC data. With no local analog input configured,
+loss of the RC source still triggers the normal radio failsafe.

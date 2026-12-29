@@ -5,6 +5,9 @@
 #ifdef HAS_WM_I2C_INPUTS
 #include "device.h"
 #include "WmI2cScan.h"
+#ifdef WMI2C_PCAL8
+#include "WmMultiSwitchMerge.h"
+#endif
 
 extern device_t WmI2cInputs_device;
 
@@ -29,6 +32,12 @@ bool deviceStatus(uint8_t index, DeviceStatus &status);
 void startScan();
 void cancelScan();
 ScanStatus scanStatus();
+
+#ifdef WMI2C_PCAL8
+WmMultiSwitchMerge::Result mergeRemoteSwitchFrame(const uint8_t *input, size_t inputLength,
+                                                   uint8_t *output, size_t capacity,
+                                                   size_t &outputLength, bool remoteValid);
+#endif
 
 #ifdef WMI2C_ADS1015
 uint8_t analogCount();

@@ -49,6 +49,47 @@ public:
 #define CONFIG_TX_BUTTON_ACTION_CNT 2
 #define CONFIG_TX_MODEL_CNT         64
 
+#if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
+#include "crsf_protocol.h"
+#if defined(WMCRSF_CHAN_EXT)
+constexpr uint8_t WM_TX_FALLBACK_CHANNELS = 32;
+#else
+constexpr uint8_t WM_TX_FALLBACK_CHANNELS = 16;
+#endif
+
+struct WmTxSafetySettings {
+    static constexpr uint32_t MAGIC = 0x574d5301;
+    uint32_t magic;
+    uint16_t fallback[32];
+    uint8_t autoArm;
+    uint32_t checksum;
+
+    uint32_t calculateChecksum() const {
+        uint32_t value = MAGIC;
+        value = (value ^ autoArm) * 16777619u;
+        for (uint8_t i = 0; i < 32; ++i)
+            value = (value ^ fallback[i]) * 16777619u;
+        return value;
+    }
+    void seal() { checksum = calculateChecksum(); }
+    void setDefaults() {
+        magic = MAGIC;
+        autoArm = 0;
+        for (uint8_t i = 0; i < 32; ++i)
+            fallback[i] = (i == 2 || i == 4) ? CRSF_CHANNEL_VALUE_STD_MIN : CRSF_CHANNEL_VALUE_MID;
+        seal();
+    }
+    bool valid() const {
+        if (magic != MAGIC || autoArm > 1 || checksum != calculateChecksum())
+            return false;
+        for (uint8_t i = 0; i < 32; ++i)
+            if (fallback[i] < CRSF_CHANNEL_VALUE_STD_MIN || fallback[i] > CRSF_CHANNEL_VALUE_STD_MAX)
+                return false;
+        return true;
+    }
+};
+#endif
+
 typedef enum {
     HT_OFF,
     HT_ON,
@@ -157,8 +198,13 @@ typedef struct {
         chan_calib channels[MAX_ADC_CHANNELS];
     };
     analog_calibration_t calibration;
+    WmTxSafetySettings safety;
 #endif
 } tx_config_t;
+
+#if defined(WMEXTENSION) && defined(WMRXTX_ANALOG) && !defined(PLATFORM_ESP32)
+static_assert(sizeof(tx_config_t) <= RESERVED_EEPROM_SIZE, "TX config exceeds EEPROM capacity");
+#endif
 
 class TxConfig : public BindphraseConfigurable
 {
@@ -202,6 +248,26 @@ public:
 #endif
 
 #if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
+    // false: Remote; true: Always. Channels are zero-based CRSF channel indices.
+    bool GetAutoArm() const { return m_config.safety.autoArm != 0; }
+    void SetAutoArm(bool always) {
+        if (GetAutoArm() != always) {
+            m_config.safety.autoArm = always;
+            m_config.safety.seal();
+            m_modified |= EVENT_CONFIG_MAIN_CHANGED;
+        }
+    }
+    uint16_t GetRemoteLossFallback(uint8_t channel) const {
+        return channel < WM_TX_FALLBACK_CHANNELS ? m_config.safety.fallback[channel] : CRSF_CHANNEL_VALUE_MID;
+    }
+    void SetRemoteLossFallback(uint8_t channel, uint16_t value) {
+        if (channel < WM_TX_FALLBACK_CHANNELS && value >= CRSF_CHANNEL_VALUE_STD_MIN &&
+            value <= CRSF_CHANNEL_VALUE_STD_MAX && m_config.safety.fallback[channel] != value) {
+            m_config.safety.fallback[channel] = value;
+            m_config.safety.seal();
+            m_modified |= EVENT_CONFIG_MAIN_CHANGED;
+        }
+    }
     const tx_config_t::analog_calibration_t::chan_calib& GetCalibration(const uint8_t ch) const { return m_config.calibration.channels[ch]; }
     void SetCalibration(const uint8_t ch, const tx_config_t::analog_calibration_t::chan_calib& calib, const bool setModified = true) { 
         m_config.calibration.channels[ch] = calib; 
@@ -257,6 +323,8 @@ private:
 #if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
     void loadWmCalibration();
     void commitWmCalibration();
+    void loadWmSafety();
+    bool commitWmSafety();
 #endif
 #else
     ELRS_EEPROM m_eeprom;

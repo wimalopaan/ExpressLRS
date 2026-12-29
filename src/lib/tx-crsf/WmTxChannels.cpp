@@ -8,9 +8,7 @@
 #include "OTA.h"
 #if defined(WMRXTX_ANALOG)
 #include "WmAnalogArming.h"
-#ifdef WMI2C_ADS1015
 #include "WmAnalog.h"
-#endif
 #endif
 
 void TXModuleEndpoint::RcPacketToChannelsData(const crsf_header_t *message, const uint8_t offset
@@ -23,7 +21,7 @@ void TXModuleEndpoint::RcPacketToChannelsData(const crsf_header_t *message, cons
     uint8_t rcPacketChannels = CRSF_NUM_CHANNELS;
     uint8_t rcPacketIndex = 0;
     uint8_t rcPacketOffset = offset;
-    if (WmAnalogArming::serialInput(input) && offset < 16) {
+    if (offset < 16) {
 #ifdef WMI2C_ADS1015
         const uint8_t maxAdcChannels = WmAnalog::localInputCount();
 #else
@@ -79,7 +77,9 @@ void TXModuleEndpoint::RcPacketToChannelsData(const crsf_header_t *message, cons
 
 #if defined(WMRXTX_ANALOG)
         WmAnalogArming::observe(input, armCmd, millis());
-        armCmd = WmAnalogArming::activeArmed(millis());
+        if (rcPacketIndex) {
+            armCmd = WmAnalogArming::activeArmed(millis());
+        }
 #endif
         if (isArmed != armCmd)
         {
@@ -91,8 +91,11 @@ void TXModuleEndpoint::RcPacketToChannelsData(const crsf_header_t *message, cons
     }
 
 #if defined(WMRXTX_ANALOG)
-    if (input != WmAnalogArming::RcInput::SerialArmingOnly)
+    if (input != WmAnalogArming::RcInput::SerialArmingOnly) {
+        if (offset == 0 && rcPacketIndex && WmAnalogArming::sourceChanged(input))
+            WmAnalog::applyRemoteFallback(rcPacketIndex);
         handset->RCDataReceived(&localChannelData[rcPacketIndex], rcPacketChannels, rcPacketOffset);
+    }
 #else
     handset->RCDataReceived(localChannelData, CRSF_NUM_CHANNELS, offset);
 #endif

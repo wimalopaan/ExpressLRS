@@ -18,7 +18,8 @@ std::atomic<bool> WmTxEspNow::analogReady{false};
 
 static uint16_t deadband, filter, gaugeMin, gaugeMax, gaugeScale;
 static bool calibrating;
-static void menuStartCalibration() { calibrating = true; }
+static bool allowCalibration = true;
+static void menuStartCalibration() { calibrating = allowCalibration; }
 static bool menuCalibrationRunning() { return calibrating; }
 static void menuSetDeadband(uint16_t v) { deadband = v; }
 static void menuSetFilter(uint16_t v) { filter = v; }
@@ -83,7 +84,7 @@ void wmTxAnalogMenuKeepsOrderAndCallbacks()
     endpoint.registerWmAnalogParameters();
     const char *names[] = {"Analog Inputs / Gauge", "Start calibration", "Analog Deadband",
                            "Analog Filter", "Gauge min", "Gauge max", "Gauge scale"};
-    TEST_ASSERT_EQUAL_UINT(12, endpoint.entries.size());
+    TEST_ASSERT_EQUAL_UINT(16, endpoint.entries.size());
     for (unsigned i = 0; i < 7; ++i) {
         TEST_ASSERT_EQUAL_STRING(names[i], endpoint.entries[i].item->name);
         TEST_ASSERT_EQUAL_UINT8(i == 0 ? 0 : endpoint.entries[0].item->id, endpoint.entries[i].parent);
@@ -103,8 +104,39 @@ void wmTxAnalogMenuKeepsOrderAndCallbacks()
     TEST_ASSERT_FALSE(calibrating);
     WmTxEspNow::startup.begin(false, 0);
 #endif
+    WmAnalogArming::setPolicy(WmAnalogArming::Policy::Remote);
+    WmAnalogArming::wirelessState().invalidate();
+    WmAnalogArming::serialState().observe(true, millis());
+    command.callback(command.item, lcsClick);
+    TEST_ASSERT_EQUAL_INT(lcsIdle, endpoint.response);
+    TEST_ASSERT_EQUAL_STRING("Disarm active CRSF input", endpoint.message.c_str());
+    command.callback(command.item, lcsConfirmed);
+    TEST_ASSERT_FALSE(calibrating);
+    WmAnalogArming::serialState().observe(false, millis());
+    WmAnalog::readyFlag.store(false);
+    command.callback(command.item, lcsClick);
+    TEST_ASSERT_EQUAL_STRING("Calibration unavailable", endpoint.message.c_str());
+    WmAnalog::readyFlag.store(true);
+    InBindingMode = true;
+    command.callback(command.item, lcsClick);
+    TEST_ASSERT_EQUAL_INT(lcsIdle, endpoint.response);
+    InBindingMode = false;
+    connectionState = wifiUpdate;
+    command.callback(command.item, lcsConfirmed);
+    TEST_ASSERT_EQUAL_STRING("Calibration unavailable", endpoint.message.c_str());
+    connectionState = disconnected;
+    allowCalibration = false;
+    command.callback(command.item, lcsConfirmed);
+    TEST_ASSERT_EQUAL_INT(lcsIdle, endpoint.response);
+    TEST_ASSERT_EQUAL_STRING("Calibration unavailable", endpoint.message.c_str());
+    allowCalibration = true;
     command.callback(command.item, lcsClick);
     TEST_ASSERT_EQUAL_INT(lcsAskConfirm, endpoint.response);
+    WmAnalogArming::serialState().observe(true, millis());
+    command.callback(command.item, lcsConfirmed);
+    TEST_ASSERT_EQUAL_INT(lcsIdle, endpoint.response);
+    TEST_ASSERT_FALSE(calibrating);
+    WmAnalogArming::serialState().observe(false, millis());
     command.callback(command.item, lcsConfirmed);
     TEST_ASSERT_TRUE(calibrating);
     TEST_ASSERT_EQUAL_INT(lcsExecuting, endpoint.response);
@@ -115,6 +147,7 @@ void wmTxAnalogMenuKeepsOrderAndCallbacks()
     TEST_ASSERT_EQUAL_INT(lcsIdle, endpoint.response);
     command.callback(command.item, lcsCancel);
     TEST_ASSERT_EQUAL_INT(lcsIdle, endpoint.response);
+    WmAnalog::readyFlag.store(false);
 
     for (unsigned i = 2; i < 7; ++i)
         endpoint.entries[i].callback(endpoint.entries[i].item, 7);
@@ -123,6 +156,47 @@ void wmTxAnalogMenuKeepsOrderAndCallbacks()
     TEST_ASSERT_EQUAL_UINT16(700, gaugeMin);
     TEST_ASSERT_EQUAL_UINT16(700, gaugeMax);
     TEST_ASSERT_EQUAL_UINT16(28, gaugeScale);
+
+    auto &autoArm = endpoint.entries[12];
+    auto &fallbackFolder = endpoint.entries[13];
+    auto &channel = endpoint.entries[14];
+    auto &fallback = endpoint.entries[15];
+    TEST_ASSERT_EQUAL_STRING("Auto-Arm", autoArm.item->name);
+    TEST_ASSERT_EQUAL_STRING("Remote loss", fallbackFolder.item->name);
+    TEST_ASSERT_EQUAL_UINT8(fallbackFolder.item->id, channel.parent);
+    TEST_ASSERT_EQUAL_UINT8(fallbackFolder.item->id, fallback.parent);
+    WmAnalogArming::setPolicy(WmAnalogArming::Policy::Remote);
+    WmAnalogArming::serialState().invalidate();
+    WmAnalogArming::wirelessState().invalidate();
+    autoArm.callback(autoArm.item, 0);
+    TEST_ASSERT_FALSE(config.GetAutoArm());
+    WmAnalogArming::serialState().observe(true, millis());
+    autoArm.callback(autoArm.item, 0);
+    TEST_ASSERT_FALSE(config.GetAutoArm());
+    channel.callback(channel.item, 3);
+    fallback.callback(fallback.item, CRSF_CHANNEL_VALUE_STD_MAX);
+    TEST_ASSERT_EQUAL_UINT16(CRSF_CHANNEL_VALUE_STD_MIN, config.GetRemoteLossFallback(2));
+    WmAnalogArming::serialState().observe(false, millis());
+    autoArm.callback(autoArm.item, 0);
+    TEST_ASSERT_TRUE(config.GetAutoArm());
+    autoArm.callback(autoArm.item, 2);
+    TEST_ASSERT_TRUE(config.GetAutoArm());
+    autoArm.callback(autoArm.item, 1);
+    TEST_ASSERT_FALSE(config.GetAutoArm());
+    TEST_ASSERT_EQUAL_UINT16(CRSF_CHANNEL_VALUE_STD_MIN, be16toh(luaRemoteLossValue.properties.u.value));
+    fallback.callback(fallback.item, CRSF_CHANNEL_VALUE_STD_MAX);
+    TEST_ASSERT_EQUAL_UINT16(CRSF_CHANNEL_VALUE_STD_MAX, config.GetRemoteLossFallback(2));
+    fallback.callback(fallback.item, 0);
+    TEST_ASSERT_EQUAL_UINT16(CRSF_CHANNEL_VALUE_STD_MAX, config.GetRemoteLossFallback(2));
+    channel.callback(channel.item, 0);
+    TEST_ASSERT_EQUAL_UINT8(3, luaRemoteLossChannel.properties.u.value);
+    config.SetAutoArm(true);
+    config.SetRemoteLossFallback(2, 1234);
+    refreshWmSafetyParameters();
+    TEST_ASSERT_EQUAL_UINT8(0, luaAutoArm.value);
+    TEST_ASSERT_EQUAL_UINT16(1234, be16toh(luaRemoteLossValue.properties.u.value));
+    config.SetAutoArm(false);
+    config.SetRemoteLossFallback(2, CRSF_CHANNEL_VALUE_STD_MIN);
 }
 
 void wmTxI2cStatusMenuReportsConfiguredDevices()
@@ -133,7 +207,7 @@ void wmTxI2cStatusMenuReportsConfiguredDevices()
     WmMenuFixture endpoint;
     endpoint.registerWmAnalogParameters();
     scan = {};
-    TEST_ASSERT_EQUAL_UINT(14, endpoint.entries.size());
+    TEST_ASSERT_EQUAL_UINT(18, endpoint.entries.size());
     auto &folder = endpoint.entries[7];
     auto &ads = endpoint.entries[8];
     auto &pcal = endpoint.entries[9];

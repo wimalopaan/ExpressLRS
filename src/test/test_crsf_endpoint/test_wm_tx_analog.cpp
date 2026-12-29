@@ -92,11 +92,14 @@ void wmTxAnalogPreservesSamplingAndCalibration()
     TEST_ASSERT_EQUAL_INT(INPUT_PULLUP, modes[1]);
     TEST_ASSERT_EQUAL_INT(100, gaugeDuty);
     TEST_ASSERT_EQUAL_UINT32(99, ChannelData[0]);
-    TEST_ASSERT_EQUAL_UINT32(CRSF_CHANNEL_VALUE_MID, ChannelData[2]);
+    TEST_ASSERT_EQUAL_UINT32(CRSF_CHANNEL_VALUE_STD_MIN, ChannelData[2]);
 
     setAnalogFilter(0);
     WmAnalog::sample();
     TEST_ASSERT_EQUAL_UINT32(CRSF_CHANNEL_VALUE_STD_MAX, ChannelData[1]);
+    WmAnalog::setReady();
+    WmAnalogArming::setPolicy(WmAnalogArming::Policy::Remote);
+    WmAnalogArming::serialState().observe(false, millis());
     startInputCalibration();
     TEST_ASSERT_TRUE(isInputCalbrationRunning());
     TEST_ASSERT_EQUAL_UINT16(1000, mockAnalogConfig.calibration.channels[0].mid);

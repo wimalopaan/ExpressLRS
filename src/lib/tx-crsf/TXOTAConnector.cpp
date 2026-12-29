@@ -2,6 +2,10 @@
 
 #include "common.h"
 #include "stubborn_sender.h"
+#if defined(HAS_WM_I2C_INPUTS) && defined(WMI2C_PCAL8)
+#include "WmI2cInputs.h"
+#include "WmAnalogArming.h"
+#endif
 
 extern StubbornSender DataUlSender;
 
@@ -59,34 +63,56 @@ void TXOTAConnector::unlockMessage()
 
 void TXOTAConnector::forwardMessage(const crsf_header_t *message)
 {
-    if (connectionState == connected)
+    if (connectionState != connected)
+        return;
+    const size_t length = size_t(message->frame_size) + 2;
+    if (length > ELRS_DATA_UL_BUFFER)
+        return;
+#if defined(HAS_WM_I2C_INPUTS) && defined(WMI2C_PCAL8)
+    uint8_t merged[CRSF_MAX_PACKET_LEN];
+    size_t mergedLength = 0;
+    const auto result = WmI2cInputs::mergeRemoteSwitchFrame(
+        reinterpret_cast<const uint8_t *>(message), length, merged, sizeof(merged), mergedLength,
+        WmAnalogArming::hasFreshRemote(millis()));
+    if (result == WmMultiSwitchMerge::Result::NoSpace)
+        return;
+    if (result == WmMultiSwitchMerge::Result::Rewritten)
     {
-        const uint8_t length = message->frame_size + 2;
-        if (length > ELRS_DATA_UL_BUFFER)
-        {
-            return;
-        }
+        queueMessage(merged, mergedLength);
+        return;
+    }
+#endif
+    queueMessage(reinterpret_cast<const uint8_t *>(message), length);
+}
 
-        // store next msp message
-        const auto data = (uint8_t *)message;
-        if (currentTransmissionLength == 0)
+#if defined(HAS_WM_I2C_INPUTS) && defined(WMI2C_PCAL8)
+void TXOTAConnector::forwardLocalSwitchMessage(const crsf_header_t *message)
+{
+    const size_t length = size_t(message->frame_size) + 2;
+    if (connectionState == connected && length <= ELRS_DATA_UL_BUFFER)
+        queueMessage(reinterpret_cast<const uint8_t *>(message), length);
+}
+#endif
+
+void TXOTAConnector::queueMessage(const uint8_t *data, uint8_t length)
+{
+    if (currentTransmissionLength == 0)
+    {
+        for (uint8_t i = 0; i < length; i++)
         {
-            for (uint8_t i = 0; i < length; i++)
-            {
-                currentTransmissionBuffer[i] = data[i];
-            }
-            currentTransmissionLength = length;
+            currentTransmissionBuffer[i] = data[i];
         }
-        // store all write-requests since an update does send multiple writes
-        else
+        currentTransmissionLength = length;
+    }
+    // store all write-requests since an update does send multiple writes
+    else
+    {
+        outputQueue.lock();
+        if (outputQueue.ensure(length + 1))
         {
-            outputQueue.lock();
-            if (outputQueue.ensure(length + 1))
-            {
-                outputQueue.push(length);
-                outputQueue.pushBytes((const uint8_t *)data, length);
-            }
-            outputQueue.unlock();
+            outputQueue.push(length);
+            outputQueue.pushBytes(data, length);
         }
+        outputQueue.unlock();
     }
 }

@@ -172,20 +172,17 @@ def wm_extensions_disable_for_native():
 
 wm_extensions_disable_for_native()
 
-# The override applies to all TX builds, including RX-as-TX, without a WM feature gate.
+# The override applies to TX and RX builds without a WM feature gate.
 device_name_override = os.environ.get("ELRS_DEVICE_NAME")
 if device_name_override is not None:
-    slave_defines = ("WMEXTENSION", "WMESPNOW", "WMESPNOW_SLAVE")
-    is_slave = isRX and all(any(re.search(rf"(^|\s)-D\s*{name}(=\S*)?(?=\s|$)", flag)
-                                for flag in build_flags) for name in slave_defines)
-    if '_TX_' in target_name or is_slave:
+    if '_TX_' in target_name or isRX:
         from UnifiedConfiguration import validateDeviceName
         try:
             env["DEVICE_NAME"] = validateDeviceName(device_name_override)
         except ValueError as error:
             print_error(str(error))
     else:
-        print("WARNING: ELRS_DEVICE_NAME is only supported for TX and ESP-NOW slave builds; ignoring")
+        print("WARNING: ELRS_DEVICE_NAME is only supported for TX and RX builds; ignoring")
 
 def wm_tx_only_extensions():
     # TX-only WM extensions are ignored for RX targets

@@ -78,7 +78,8 @@ bool localInputsActive()
 {
 #ifdef WMESPNOW
     const auto source = WmTxEspNow::startup.source.load();
-    if (source != WmTxBridge::StartupSource::Analog && source != WmTxBridge::StartupSource::Unrestricted)
+    if (source != WmTxBridge::StartupSource::Analog && source != WmTxBridge::StartupSource::Wireless &&
+        source != WmTxBridge::StartupSource::Unrestricted)
         return false;
 #endif
     return connectionState < MODE_STATES && !InBindingMode;
@@ -253,6 +254,24 @@ SwitchSource switchSources[deviceCount * 8];
 GroupMapping groups[maxGroups];
 uint8_t switchSourceCount = 0;
 uint8_t groupCount = 0;
+WmMultiSwitchMerge switchMerge;
+#if defined(PLATFORM_ESP32)
+portMUX_TYPE switchMergeLock = portMUX_INITIALIZER_UNLOCKED;
+#endif
+
+void lockSwitchMerge()
+{
+#if defined(PLATFORM_ESP32)
+    portENTER_CRITICAL(&switchMergeLock);
+#endif
+}
+
+void unlockSwitchMerge()
+{
+#if defined(PLATFORM_ESP32)
+    portEXIT_CRITICAL(&switchMergeLock);
+#endif
+}
 
 void loadSwitches()
 {
@@ -302,6 +321,16 @@ void loadSwitches()
         switchSources[switchSourceCount++] = {&dev.inputs[input], g, uint8_t(2 * slot),
                                               uint8_t(fallback), uint8_t(input), uint8_t(mode)};
     }
+    for (uint8_t i = 0; i < groupCount; ++i)
+        switchMerge.configure(groups[i].address, groups[i].occupied);
+    uint16_t fallbacks[maxGroups]{};
+    for (uint8_t i = 0; i < switchSourceCount; ++i)
+    {
+        const auto &source = switchSources[i];
+        fallbacks[source.group] |= switchOutputValue(source.fallback, source.mode) << source.shift;
+    }
+    for (uint8_t i = 0; i < groupCount; ++i)
+        switchMerge.updateLocal(groups[i].address, fallbacks[i]);
     enabled |= switchSourceCount != 0;
 }
 
@@ -327,6 +356,16 @@ void sendSwitches(uint32_t now)
         snapshot[source.group].word |= switchOutputValue(switchValue(sample, source.fallback, now),
                                                          source.mode) << source.shift;
     }
+    const bool remoteValid = WmAnalogArming::hasFreshRemote(now);
+    const uint32_t remoteGeneration = WmAnalogArming::remoteGeneration();
+    lockSwitchMerge();
+    switchMerge.syncRemote(remoteValid, remoteGeneration);
+    for (uint8_t i = 0; i < groupCount; ++i)
+    {
+        switchMerge.updateLocal(snapshot[i].address, snapshot[i].word);
+        switchMerge.combined(snapshot[i].address, snapshot[i].word);
+    }
+    unlockSwitchMerge();
     bool changed = !sent || now - lastSend >= switchRefreshMs;
     for (uint8_t i = 0; i < groupCount; ++i)
         changed |= previous[i] != snapshot[i].word;
@@ -335,7 +374,7 @@ void sendSwitches(uint32_t now)
 
     uint8_t bytes[CRSF_MAX_PACKET_LEN];
     encodeSwitchFrame(crsfRouter, bytes, snapshot, groupCount);
-    otaConnector.forwardMessage(reinterpret_cast<const crsf_header_t *>(bytes));
+    otaConnector.forwardLocalSwitchMessage(reinterpret_cast<const crsf_header_t *>(bytes));
     for (uint8_t i = 0; i < groupCount; ++i)
         previous[i] = snapshot[i].word;
     sent = true;
@@ -451,6 +490,22 @@ ScanStatus scanStatus()
 {
     return addressScan.status();
 }
+
+#ifdef WMI2C_PCAL8
+WmMultiSwitchMerge::Result mergeRemoteSwitchFrame(const uint8_t *input, size_t inputLength,
+                                                   uint8_t *output, size_t capacity,
+                                                   size_t &outputLength, bool remoteValid)
+{
+    if (!localInputsActive())
+        return WmMultiSwitchMerge::Result::PassThrough;
+    const uint32_t generation = WmAnalogArming::remoteGeneration();
+    lockSwitchMerge();
+    switchMerge.syncRemote(remoteValid, generation);
+    const auto result = switchMerge.transform(input, inputLength, output, capacity, outputLength, remoteValid);
+    unlockSwitchMerge();
+    return result;
+}
+#endif
 
 #ifdef WMI2C_ADS1015
 uint8_t analogCount()

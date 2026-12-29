@@ -3,6 +3,7 @@
 #include "CRSFEndpoint.h"
 #include "deferred.h"
 #include "options.h"
+#include "WmFeatureInfo.h"
 #include "WmTxBridgeSettings.h"
 
 class WmTxBridgeEndpoint final : public CRSFEndpoint
@@ -13,7 +14,6 @@ public:
     void begin(void (*startWifi)(), uint8_t configuredPower, bool (*savePower)(uint8_t))
     {
         registerParameter(&linkStatus);
-        registerParameter(&firmwareVersion);
         registerParameter(&wifiCommand, [this, startWifi](propertiesCommon *, uint8_t step) {
             switch (step)
             {
@@ -52,6 +52,9 @@ public:
                 setStringValue(&pending, "Save failed");
         });
         registerParameter(&pending);
+        registerParameter(&firmwareVersion);
+        registerParameter(&wmInfo.version);
+        registerParameter(&wmInfo.features);
     }
 
     bool process(const crsf_header_t *message, const bool connected)
@@ -85,11 +88,12 @@ public:
 
 private:
     stringParameter linkStatus{{"Link", CRSF_INFO}, "Searching"};
-    stringParameter firmwareVersion{{"Version", CRSF_INFO}, version};
+    stringParameter firmwareVersion{{version, CRSF_INFO}, commit};
     commandParameter wifiCommand{{"Enable WiFi", CRSF_COMMAND}, lcsIdle, ""};
     int8Parameter power{{"TX Power Limit", CRSF_UINT8},
                         {{WmTxBridgeSettings::DefaultTxDbm, WmTxBridgeSettings::MinTxDbm,
                           WmTxBridgeSettings::MaxTxDbm}}, "dBm"};
     stringParameter pending{{"Changes", CRSF_INFO}, "Apply on reboot"};
+    WmFeatureInfo wmInfo{WmFeatures::Mask};
     uint32_t wifiRequest = 0;
 };

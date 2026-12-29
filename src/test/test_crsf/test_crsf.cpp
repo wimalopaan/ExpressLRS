@@ -196,7 +196,7 @@ void test_bridge_device_discovery_and_parameters(void)
     TEST_ASSERT_EQUAL_STRING(device_name, reinterpret_cast<const char *>(info->payload));
     const auto *details = reinterpret_cast<const deviceInformationPacket_t *>(
         info->payload + strlen(device_name) + 1);
-    TEST_ASSERT_EQUAL_UINT8(5, details->fieldCnt);
+    TEST_ASSERT_EQUAL_UINT8(7, details->fieldCnt);
     TEST_ASSERT_EQUAL_UINT8(test_crc.calc(connector.data.data() + 2, connector.data.size() - 3),
                             connector.data.back());
 
@@ -218,14 +218,9 @@ void test_bridge_device_discovery_and_parameters(void)
     TEST_ASSERT_TRUE(bridge.process(reinterpret_cast<const crsf_header_t *>(read), true));
     TEST_ASSERT_EQUAL_STRING("Connected", reinterpret_cast<const char *>(connector.data.data() + 14));
 
-    request->payload[0] = 2;
-    connector.data.clear();
-    TEST_ASSERT_TRUE(bridge.process(reinterpret_cast<const crsf_header_t *>(read), true));
-    TEST_ASSERT_EQUAL_STRING(version, reinterpret_cast<const char *>(connector.data.data() + 17));
-
     uint8_t write[sizeof(crsf_ext_header_t) + 2 + CRSF_FRAME_CRC_SIZE]{};
     auto *command = reinterpret_cast<crsf_ext_header_t *>(write);
-    command->payload[0] = 3;
+    command->payload[0] = 2;
     crsfRouter.SetExtendedHeaderAndCrc(command, CRSF_FRAMETYPE_PARAMETER_WRITE, CRSF_EXT_FRAME_SIZE(2),
         CRSF_ADDRESS_ESPNOW_BRIDGE, CRSF_ADDRESS_FLIGHT_CONTROLLER);
     auto commandStep = [&](uint8_t step) {
@@ -250,7 +245,7 @@ void test_bridge_device_discovery_and_parameters(void)
     pendingBridgeAction();
     TEST_ASSERT_EQUAL_UINT(1, bridgeWifiStarts);
 
-    request->payload[0] = 4;
+    request->payload[0] = 3;
     auto readPower = [&]() {
         connector.data.clear();
         TEST_ASSERT_TRUE(bridge.process(reinterpret_cast<const crsf_header_t *>(read), true));
@@ -260,7 +255,7 @@ void test_bridge_device_discovery_and_parameters(void)
     TEST_ASSERT_EQUAL_UINT8(12, connector.data[24]);
     TEST_ASSERT_EQUAL_UINT8(2, connector.data[25]);
     TEST_ASSERT_EQUAL_UINT8(20, connector.data[26]);
-    command->payload[0] = 4;
+    command->payload[0] = 3;
     command->payload[1] = 1;
     bridge.process(reinterpret_cast<const crsf_header_t *>(write), true);
     command->payload[1] = 21;
@@ -277,10 +272,25 @@ void test_bridge_device_discovery_and_parameters(void)
     bridge.process(reinterpret_cast<const crsf_header_t *>(write), true);
     readPower();
     TEST_ASSERT_EQUAL_UINT8(15, connector.data[24]);
-    request->payload[0] = 5;
+    request->payload[0] = 4;
     connector.data.clear();
     TEST_ASSERT_TRUE(bridge.process(reinterpret_cast<const crsf_header_t *>(read), true));
     TEST_ASSERT_EQUAL_STRING("Save failed", reinterpret_cast<const char *>(connector.data.data() + 17));
+
+    auto readInfo = [&](uint8_t index, const char *name, const char *value) {
+        request->payload[0] = index;
+        connector.data.clear();
+        TEST_ASSERT_TRUE(bridge.process(reinterpret_cast<const crsf_header_t *>(read), true));
+        TEST_ASSERT_EQUAL_STRING(name, reinterpret_cast<const char *>(connector.data.data() + 9));
+        TEST_ASSERT_EQUAL_STRING(value, reinterpret_cast<const char *>(connector.data.data() + 10 + strlen(name)));
+    };
+    char wmVersion[11];
+    char wmFeatures[11];
+    snprintf(wmVersion, sizeof(wmVersion), "%lu", static_cast<unsigned long>(WmFeatures::Version));
+    snprintf(wmFeatures, sizeof(wmFeatures), "0x%08lX", static_cast<unsigned long>(WmFeatures::Mask));
+    readInfo(5, version, commit);
+    readInfo(6, "WM Version", wmVersion);
+    readInfo(7, "WM Features", wmFeatures);
 
     request->dest_addr = CRSF_ADDRESS_CRSF_TRANSMITTER;
     connector.data.clear();

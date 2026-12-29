@@ -265,6 +265,7 @@ void TxConfig::Load()
 
 #if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
     loadWmCalibration();
+    loadWmSafety();
 #endif
     
     for(unsigned i=0; i<CONFIG_TX_MODEL_CNT; i++)
@@ -332,13 +333,27 @@ void TxConfig::Load()
 
     // If version is current, all done
     if (version == TX_CONFIG_VERSION)
+    {
+#if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
+        if (!m_config.safety.valid())
+        {
+            m_config.safety.setDefaults();
+            m_modified |= EVENT_CONFIG_MAIN_CHANGED;
+            Commit();
+        }
+#endif
         return;
+    }
 
 #if defined(WMEXTENSION) && defined(WMCRSF_CHAN_EXT)
     if (version == 8)
     {
         for (auto &model : m_config.model_config)
             migrateWmSwitchMode(model);
+#if defined(WMRXTX_ANALOG)
+        if (!m_config.safety.valid())
+            m_config.safety.setDefaults();
+#endif
         m_config.version = TX_CONFIG_VERSION | TX_CONFIG_MAGIC;
         m_modified = EVENT_CONFIG_VERSION_CHANGED;
         Commit();
@@ -515,12 +530,22 @@ TxConfig::Commit()
     }
 #if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
     commitWmCalibration();
-#endif
+    if (!commitWmSafety())
+        return 0;
+    if (nvs_commit(handle) != ESP_OK)
+        return 0;
+#else
     nvs_commit(handle);
+#endif
 #else
     // Write the struct to eeprom
     m_eeprom.Put(0, m_config);
+#if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
+    if (!m_eeprom.Commit())
+        return 0;
+#else
     m_eeprom.Commit();
+#endif
 #endif
     uint32_t changes = m_modified;
     m_modified = 0;
@@ -781,6 +806,9 @@ TxConfig::SetDefaults(bool commit)
     // Reset everything to 0/false and then just set anything that zero is not appropriate
     memset(&m_config, 0, sizeof(m_config));
 
+#if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
+    m_config.safety.setDefaults();
+#endif
     m_config.version = TX_CONFIG_VERSION | TX_CONFIG_MAGIC;
     m_config.powerFanThreshold = PWR_250mW;
     m_modified = ALL_CHANGED;
@@ -839,7 +867,8 @@ TxConfig::SetDefaults(bool commit)
 #endif
 
     SetModelId(0);
-    m_modified = 0;
+    if (!commit)
+        m_modified = 0;
 }
 
 /**

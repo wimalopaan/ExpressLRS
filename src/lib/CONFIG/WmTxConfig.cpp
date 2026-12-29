@@ -32,4 +32,27 @@ void TxConfig::commitWmCalibration()
         }
     }
 }
+
+void TxConfig::loadWmSafety()
+{
+    WmTxSafetySettings values;
+    size_t length = sizeof(values);
+    if (nvs_get_blob(handle, "wm_tx_safety", &values, &length) == ESP_OK &&
+        length == sizeof(values) && values.valid())
+        m_config.safety = values;
+}
+
+bool TxConfig::commitWmSafety()
+{
+    if (m_modified & EVENT_CONFIG_MAIN_CHANGED)
+    {
+        const esp_err_t result = nvs_set_blob(handle, "wm_tx_safety", &m_config.safety, sizeof(m_config.safety));
+        if (result != ESP_OK)
+        {
+            DBGLN("safety settings write failed: %d", result);
+            return false;
+        }
+    }
+    return true;
+}
 #endif

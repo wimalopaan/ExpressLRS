@@ -43,6 +43,7 @@ void sendMAVLinkTelemetryToBackpack(uint8_t *) {}
 
 #if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
 #include "WmAnalogArming.h"
+#include "WmAnalog.h"
 #endif
 
 #if defined(WMEXTENSION) && defined(WMESPNOW)
@@ -576,16 +577,12 @@ void ICACHE_RAM_ATTR SendRCdataToRF()
   // this is the case when bench testing and TXing without a handset
   bool dontSendChannelData = false;
 #if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
-  uint32_t lastRcData = micros();
-  isArmed = WmAnalogArming::activeArmed(millis());
-#if defined(WMESPNOW)
-  if (!InBindingMode && WmTxEspNow::startup.source.load(std::memory_order_relaxed) == WmTxBridge::StartupSource::Wireless)
+  uint32_t lastRcData = handset->GetRCdataLastRecv();
+  if (WmAnalog::ready() && !firmwareOptions.is_airport)
   {
-    lastRcData = WmTxEspNow::wirelessRcMicros.load(std::memory_order_relaxed);
-    if (!lastRcData)
-      return;
+    lastRcData = micros();
+    isArmed = WmAnalogArming::activeArmed(millis());
   }
-#endif
 #else
   uint32_t lastRcData = handset->GetRCdataLastRecv();
 #endif
@@ -796,6 +793,13 @@ void ICACHE_RAM_ATTR timerCallback()
 
 static void UARTdisconnected()
 {
+#if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
+  if (WmAnalog::configured() && !firmwareOptions.is_airport)
+  {
+    WmAnalogArming::serialState().invalidate();
+    return;
+  }
+#endif
   hwTimer::stop();
   setConnectionState(noCrossfire);
   // Since not going from connected -> disconnected, set LQ=0 to make sure the handset knows we stopped TXing when it comes back
@@ -804,6 +808,10 @@ static void UARTdisconnected()
 
 static void UARTconnected()
 {
+#if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
+  if (WmAnalog::configured() && !firmwareOptions.is_airport && !WmAnalog::ready())
+    return;
+#endif
 #if defined(WMEXTENSION) && defined(WMESPNOW) && defined(WMRXTX_ANALOG)
   if (!WmTxEspNow::startup.readyForRf(WmTxEspNow::analogReady, WmTxEspNow::wirelessRcMicros))
     return;
@@ -1581,6 +1589,12 @@ void setup()
     }
 
     config.Load(); // Load the stored values from eeprom
+#if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
+    WmAnalogArming::setPolicy(config.GetAutoArm() ? WmAnalogArming::Policy::Always :
+                                                   WmAnalogArming::Policy::Remote);
+    for (uint8_t channel = 0; channel < WM_TX_FALLBACK_CHANNELS; ++channel)
+      WmAnalog::setRemoteFallback(channel, config.GetRemoteLossFallback(channel));
+#endif
 
     Radio.currFreq = FHSSgetInitialFreq(); //set frequency first or an error will occur!!!
     #if defined(RADIO_SX127X)

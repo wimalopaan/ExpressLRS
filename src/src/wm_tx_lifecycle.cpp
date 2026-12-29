@@ -7,6 +7,8 @@
 #if defined(WMRXTX_ANALOG)
 #include "OTA.h"
 #include "WmAnalogArming.h"
+#include "WmAnalog.h"
+#include "options.h"
 #endif
 
 #if defined(WMESPNOW)
@@ -49,7 +51,20 @@ void initializeArming()
 
 void updateArming(uint32_t now)
 {
+    if (!WmAnalog::configured() || firmwareOptions.is_airport)
+        return;
     static bool notifiedArmed = false;
+    if (!WmAnalogArming::hasFreshRemote(now) &&
+        WmAnalogArming::sourceChanged(WmAnalogArming::RcInput::Other))
+        WmAnalog::applyRemoteFallback();
+#if defined(WMCRSF_CHAN_EXT)
+    static bool extendedExpired = true;
+    const auto source = WmAnalogArming::selected(now);
+    const bool extendedFresh = WmAnalogArming::extendedFresh(source, now);
+    if (!extendedFresh && !extendedExpired)
+        WmAnalog::applyRemoteFallback(16);
+    extendedExpired = !extendedFresh;
+#endif
     const bool analogArmed = WmAnalogArming::activeArmed(now);
     isArmed = analogArmed;
     if (notifiedArmed != analogArmed)
@@ -69,7 +84,8 @@ bool selectMode()
     const bool validRadioMode = true;
 #endif
 #if defined(WMRXTX_ANALOG)
-    if (!standalone())
+    WmAnalogArming::setLocalActive(WmAnalog::configured() && !firmwareOptions.is_airport);
+    if (!standalone() && WmAnalog::configured() && !firmwareOptions.is_airport)
         isArmed = true;
 #endif
     return validRadioMode;
@@ -107,14 +123,12 @@ bool setupBridgeSerial(Stream *&usb, Stream *&backpack)
 }
 #endif
 
-#if defined(WMESPNOW) && defined(WMRXTX_ANALOG)
+#if defined(WMRXTX_ANALOG)
 bool takeReadyInput()
 {
     static bool selectedInputStarted = false;
-    const auto source = WmTxEspNow::startup.source.load();
-    if (!selectedInputStarted && connectionState < wifiUpdate &&
-        ((source == WmTxBridge::StartupSource::Wireless && WmTxEspNow::wirelessRcMicros.load()) ||
-         (source == WmTxBridge::StartupSource::Analog && WmTxEspNow::analogReady.load())))
+    if (!selectedInputStarted && !firmwareOptions.is_airport &&
+        connectionState < wifiUpdate && WmAnalog::ready())
     {
         selectedInputStarted = true;
         return true;

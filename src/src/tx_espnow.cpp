@@ -22,6 +22,7 @@
 #include "options.h"
 #if defined(WMRXTX_ANALOG)
 #include "WmAnalogArming.h"
+#include "WmAnalog.h"
 #endif
 
 #ifndef WMTX_ESPNOW_CHANNEL
@@ -245,16 +246,16 @@ void TxEspNow::stop()
     }
     radioStopped = true;
 #if defined(WMRXTX_ANALOG)
-    if (WmTxEspNow::startup.source.load() == WmTxBridge::StartupSource::Wireless)
-    {
-        WmTxEspNow::wirelessRcMicros.store(0);
-        WmAnalogArming::wirelessState().observe(true, 0);
-    }
+    WmTxEspNow::wirelessRcMicros.store(0);
+    WmAnalogArming::wirelessState().invalidate();
 #endif
     if (input.active() == Input::EspNow)
     {
         input.disconnected(Input::EspNow);
-#if !defined(WMRXTX_ANALOG)
+#if defined(WMRXTX_ANALOG)
+        if (!WmAnalog::configured() && connectionState <= noCrossfire && !InBindingMode && disconnectedCallback)
+            disconnectedCallback();
+#else
         if (connectionState <= noCrossfire && !InBindingMode && disconnectedCallback)
             disconnectedCallback();
 #endif
@@ -299,7 +300,10 @@ void TxEspNow::updateTxSession()
     if (input.active() == Input::EspNow)
     {
         input.disconnected(Input::EspNow);
-#if !defined(WMRXTX_ANALOG)
+#if defined(WMRXTX_ANALOG)
+        if (!WmAnalog::configured() && connectionState <= noCrossfire && !InBindingMode && disconnectedCallback)
+            disconnectedCallback();
+#else
         if (connectionState <= noCrossfire && !InBindingMode && disconnectedCallback)
             disconnectedCallback();
 #endif
@@ -310,7 +314,7 @@ void TxEspNow::serialReceived(const uint8_t frameType)
 {
     const Input previous = input.active();
 #if defined(WMRXTX_ANALOG)
-    constexpr bool analog = true;
+    const bool analog = WmAnalog::configured() && !firmwareOptions.is_airport;
 #else
     constexpr bool analog = false;
 #endif
@@ -332,25 +336,13 @@ void TxEspNow::processFrame(Frame &frame)
 #if defined(WMRXTX_ANALOG)
     const auto source = WmTxEspNow::startup.source.load();
     const bool baseChannels = frame.data[2] == CRSF_FRAMETYPE_RC_CHANNELS_PACKED;
-    if (source == WmTxBridge::StartupSource::Waiting)
-    {
-        if (!baseChannels || master.controlSlot() == NoSlot ||
-            !WmTxEspNow::startup.acceptWireless(millis()))
-            return;
-    }
-    else if (source != WmTxBridge::StartupSource::Unrestricted &&
-             source != WmTxBridge::StartupSource::Wireless)
-        return;
-    if (source == WmTxBridge::StartupSource::Wireless && master.controlSlot() == NoSlot)
-        return;
-    if (source == WmTxBridge::StartupSource::Unrestricted &&
-        frame.data[2] < CRSF_FRAMETYPE_DEVICE_PING)
+    if (isControlRcFrame(frame.data[2]) && master.controlSlot() == NoSlot)
         return;
 #endif
     const uint32_t now = millis();
     bool preserveChannels = false;
 #if defined(WMRXTX_ANALOG)
-    preserveChannels = WmTxEspNow::startup.source.load() == WmTxBridge::StartupSource::Wireless;
+    preserveChannels = source == WmTxBridge::StartupSource::Analog;
 #endif
     if (!input.acceptWireless(frame.data[2], preserveChannels, now))
         return;
@@ -362,10 +354,13 @@ void TxEspNow::processFrame(Frame &frame)
 #endif
     crsfRouter.processMessage(this, reinterpret_cast<crsf_header_t *>(frame.data.data()));
 #if defined(WMRXTX_ANALOG)
-    if (baseChannels && WmTxEspNow::startup.source.load() == WmTxBridge::StartupSource::Wireless)
+    if (baseChannels && WmAnalogArming::wirelessState().fresh(now))
     {
         const uint32_t received = micros();
         WmTxEspNow::wirelessRcMicros.store(received ? received : UINT32_MAX);
+        if (source == WmTxBridge::StartupSource::Unrestricted &&
+            connectionState == noCrossfire && connectedCallback)
+            connectedCallback();
     }
 #endif
 }
@@ -519,13 +514,13 @@ void TxEspNow::expireInput()
     advanceRouteGeneration();
     master.discardOutgoing();
 #if defined(WMRXTX_ANALOG)
-    if (WmTxEspNow::startup.source.load() == WmTxBridge::StartupSource::Wireless)
-    {
-        WmTxEspNow::wirelessRcMicros.store(0);
-        WmAnalogArming::wirelessState().observe(true, 0);
-    }
+    WmTxEspNow::wirelessRcMicros.store(0);
+    WmAnalogArming::wirelessState().invalidate();
 #endif
-#if !defined(WMRXTX_ANALOG)
+#if defined(WMRXTX_ANALOG)
+    if (!WmAnalog::configured() && disconnectedCallback)
+        disconnectedCallback();
+#else
     if (disconnectedCallback)
         disconnectedCallback();
 #endif
@@ -580,11 +575,10 @@ void TxEspNow::tick()
         updateTxSession();
         expireInput();
 #if defined(WMRXTX_ANALOG)
-        if (WmTxEspNow::startup.source.load() == WmTxBridge::StartupSource::Wireless &&
-            master.controlSlot() == NoSlot)
+        if (master.controlSlot() == NoSlot)
         {
             WmTxEspNow::wirelessRcMicros.store(0);
-            WmAnalogArming::wirelessState().observe(true, 0);
+            WmAnalogArming::wirelessState().invalidate();
         }
 #endif
         peerConnected.store(master.controlSlot() != NoSlot);
@@ -630,19 +624,7 @@ void TxEspNow::poll()
 #if defined(WMRXTX_ANALOG)
     if (!WmTxEspNow::bridgeMode())
     {
-        WmTxEspNow::startup.expire(millis());
-        const auto source = WmTxEspNow::startup.source.load();
-        if (source == WmTxBridge::StartupSource::Wireless)
-            WmTxBridge::expireWirelessRc(WmTxEspNow::wirelessRcMicros, micros());
-        if (source == WmTxBridge::StartupSource::StoppingWifi)
-        {
-            stop();
-            if (radio.powerOff())
-                WmTxEspNow::startup.wifiStopped();
-            return;
-        }
-        if (source == WmTxBridge::StartupSource::Analog)
-            return;
+        WmTxBridge::expireWirelessRc(WmTxEspNow::wirelessRcMicros, micros());
     }
 #endif
     if (!firmwareOptions.hasUID)
@@ -749,8 +731,13 @@ bool WmTxEspNow::selectRadioMode()
     if (radioMode == RadioMode::Bridge)
         options_SetEspNowBridgeDeviceName();
 #if defined(PLATFORM_ESP32) && defined(WMRXTX_ANALOG)
-    if (radioMode == RadioMode::Transmitter)
-        startup.begin(!firmwareOptions.is_airport, 0);
+    if (radioMode == RadioMode::Transmitter && !firmwareOptions.is_airport && WmAnalog::configured())
+    {
+        if (!WmAnalog::wifiCompatible())
+            radioMode = RadioMode::Invalid;
+        else
+            startup.source.store(WmTxBridge::StartupSource::Analog);
+    }
 #endif
     return radioMode != RadioMode::Invalid;
 }
@@ -795,7 +782,8 @@ bool WmTxEspNow::serialDisconnected()
 {
     input.disconnected(Input::Serial);
 #if defined(WMRXTX_ANALOG)
-    return true;
+    WmAnalogArming::serialState().invalidate();
+    return WmAnalog::configured() || input.active() == Input::EspNow;
 #else
     return input.active() == Input::EspNow;
 #endif
