@@ -61,6 +61,7 @@
 #endif
 #if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
 #include "WmAnalogWifi.h"
+#include "WmAnalog.h"
 #endif
 #if defined(WMEXTENSION) && defined(WMESPNOW)
 #include "WmTxEspNow.h"
@@ -526,6 +527,14 @@ static void GetConfiguration(AsyncWebServerRequest *request)
     settings["radio_failed"] = connectionState == radioFailed;
     settings["hardware_undefined"] = connectionState == hardwareUndefined;
     settings["hardware_available"] = getHardware().length() != 0;
+#if defined(TARGET_TX) && defined(PLATFORM_ESP32) && defined(WMEXTENSION) && defined(WMRXTX_ANALOG) && defined(WMESPNOW)
+    if (!firmwareOptions.is_airport) {
+      const auto pins = settings["wm_adc2_pins"].to<JsonArray>();
+      for (int pin = 0; pin < SOC_GPIO_PIN_COUNT; ++pin)
+        if (digitalPinToAnalogChannel(pin) >= SOC_ADC_MAX_CHANNEL_NUM)
+          pins.add(pin);
+    }
+#endif
 #if defined(TARGET_TX)
     settings["module-type"] = "TX";
 #endif
@@ -692,6 +701,14 @@ static void GetConfiguration(AsyncWebServerRequest *request)
     settings["target"] = &target_name[4];
     settings["version"] = VERSION;
     settings["git-commit"] = commit;
+#if defined(TARGET_TX) && defined(PLATFORM_ESP32) && defined(WMEXTENSION) && defined(WMRXTX_ANALOG) && defined(WMESPNOW)
+    if (!firmwareOptions.is_airport) {
+      const auto pins = settings["wm_adc2_pins"].to<JsonArray>();
+      for (int pin = 0; pin < SOC_GPIO_PIN_COUNT; ++pin)
+        if (digitalPinToAnalogChannel(pin) >= SOC_ADC_MAX_CHANNEL_NUM)
+          pins.add(pin);
+    }
+#endif
 #if defined(TARGET_TX)
     settings["module-type"] = "TX";
 #endif
@@ -1188,6 +1205,12 @@ static void WebUpdateGetFirmware(AsyncWebServerRequest *request) {
 }
 
 static void HandleContinuousWave(AsyncWebServerRequest *request) {
+#if defined(TARGET_TX) && defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
+  if (!WmAnalog::rfAllowed()) {
+    request->send(409, "text/plain", "ADC2 conflicts with ESP-NOW; correct the hardware layout and reboot");
+    return;
+  }
+#endif
   if (request->hasArg("radio")) {
     SX12XX_Radio_Number_t radio = request->arg("radio").toInt() == 1 ? SX12XX_Radio_1 : SX12XX_Radio_2;
 

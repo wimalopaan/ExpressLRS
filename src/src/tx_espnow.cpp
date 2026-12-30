@@ -732,12 +732,7 @@ bool WmTxEspNow::selectRadioMode()
         options_SetEspNowBridgeDeviceName();
 #if defined(PLATFORM_ESP32) && defined(WMRXTX_ANALOG)
     if (radioMode == RadioMode::Transmitter && !firmwareOptions.is_airport && WmAnalog::configured())
-    {
-        if (!WmAnalog::wifiCompatible())
-            radioMode = RadioMode::Invalid;
-        else
-            startup.source.store(WmTxBridge::StartupSource::Analog);
-    }
+        startup.source.store(WmTxBridge::StartupSource::Analog);
 #endif
     return radioMode != RadioMode::Invalid;
 }

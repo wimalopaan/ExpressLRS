@@ -22,7 +22,7 @@ void TXModuleEndpoint::RcPacketToChannelsData(const crsf_header_t *message, cons
     uint8_t rcPacketIndex = 0;
     uint8_t rcPacketOffset = offset;
     if (offset < 16) {
-#ifdef WMI2C_ADS1015
+#if defined(WMI2C_ADS1015) || (defined(PLATFORM_ESP32) && defined(WMESPNOW))
         const uint8_t maxAdcChannels = WmAnalog::localInputCount();
 #else
         const uint8_t maxAdcChannels = std::min(MAX_ADC_CHANNELS, GPIO_PIN_ADC_INPUTS_COUNT);

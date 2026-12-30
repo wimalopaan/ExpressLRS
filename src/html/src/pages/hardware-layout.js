@@ -1,6 +1,6 @@
 import {html, LitElement, nothing} from 'lit'
 import {customElement, state} from 'lit/decorators.js'
-import {loadJSON, postWithFeedback, saveJSONWithReboot} from '../utils/feedback.js'
+import {loadJSON, postWithFeedback, saveJSONWithReboot, showAlert} from '../utils/feedback.js'
 import '../components/filedrag.js'
 import HARDWARE_SCHEMA from '../utils/hardware-schema.js'
 import {_arrayInput, _floatInput, _intInput, _uintInput} from "../utils/libs.js"
@@ -169,8 +169,15 @@ export class HardwareLayout extends LitElement {
 
     _submitConfig() {
         const body = this.currentHardwareJson
+        const config = JSON.parse(body)
+        const adc2Pins = elrsState.settings?.wm_adc2_pins || []
+        if (Array.isArray(config.adc_inputs) &&
+            config.adc_inputs.some(pin => adc2Pins.includes(pin))) {
+            showAlert('error', 'Invalid analog input', 'ADC2 cannot be used with ESP-NOW. Remove the ADC2 pin or use an external ADC.')
+            return false
+        }
         // Use shared helper that prompts for reboot on success
-        saveJSONWithReboot('Upload Succeeded', 'Upload Failed', '/hardware.json', {...JSON.parse(body), "customised": true}, () => {
+        saveJSONWithReboot('Upload Succeeded', 'Upload Failed', '/hardware.json', {...config, "customised": true}, () => {
             this.loadedHardwareJson = body
         })
         return false

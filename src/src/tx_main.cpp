@@ -809,6 +809,11 @@ static void UARTdisconnected()
 static void UARTconnected()
 {
 #if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
+  if (!WmAnalog::rfAllowed())
+  {
+    webserverPreventAutoStart = true;
+    return;
+  }
   if (WmAnalog::configured() && !firmwareOptions.is_airport && !WmAnalog::ready())
     return;
 #endif
@@ -1127,6 +1132,10 @@ void SendUIDOverMSP()
 
 static void EnterBindingMode()
 {
+#if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
+  if (!WmAnalog::rfAllowed())
+    return;
+#endif
 #if defined(WMEXTENSION) && defined(WMESPNOW) && defined(WMRXTX_ANALOG)
   if (!WmTxEspNow::startup.readyForRf(WmTxEspNow::analogReady, WmTxEspNow::wirelessRcMicros))
   {

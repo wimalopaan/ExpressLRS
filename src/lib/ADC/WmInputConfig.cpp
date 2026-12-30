@@ -146,6 +146,12 @@ const char *save()
         return "Disarm active CRSF input";
     if (const char *error = validate(config, validPin, reservedPin, &originalConfig))
         return error;
+#if defined(PLATFORM_ESP32) && defined(WMESPNOW)
+    if (!firmwareOptions.is_airport)
+        if (const char *error = validateWifiPins(config, SOC_ADC_MAX_CHANNEL_NUM,
+                                                 [](int pin) { return digitalPinToAnalogChannel(pin); }))
+            return error;
+#endif
     {
         String current;
         bool hasFile;

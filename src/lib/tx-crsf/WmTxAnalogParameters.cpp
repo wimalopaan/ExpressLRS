@@ -19,6 +19,9 @@
 static folderParameter luaAnalogFolder = {
     {"Analog Inputs / Gauge", CRSF_FOLDER}
 };
+static stringParameter luaAnalogError = {
+    {"Analog error", CRSF_INFO}, "ADC2 conflicts WiFi; RF off"
+};
 static commandParameter luaStartCalibration = {
     {"Start calibration", CRSF_COMMAND},
     lcsIdle,
@@ -223,6 +226,8 @@ void TXModuleEndpoint::refreshWmI2cStatus(uint8_t parameterId)
 void TXModuleEndpoint::registerWmAnalogParameters()
 {
     registerParameter(&luaAnalogFolder);
+    if (!WmAnalog::rfAllowed())
+        registerParameter(&luaAnalogError, nullptr, luaAnalogFolder.common.id);
     registerParameter(&luaStartCalibration, [&](propertiesCommon* const item, const uint8_t arg) {
         commandParameter* const cmd = (commandParameter *)item;
         const commandStep_e step = (commandStep_e)arg;

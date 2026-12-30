@@ -264,7 +264,7 @@ void TXModuleEndpoint::RcPacketToChannelsData(const crsf_header_t *message
 #if defined(WMEXTENSION) && defined(WMRXTX_ANALOG)
     if (input != WmAnalogArming::RcInput::SerialArmingOnly)
     {
-#ifdef WMI2C_ADS1015
+#if defined(WMI2C_ADS1015) || (defined(PLATFORM_ESP32) && defined(WMESPNOW))
         const uint8_t localChannels = WmAnalog::localInputCount();
 #else
         const uint8_t localChannels = std::min(MAX_ADC_CHANNELS, GPIO_PIN_ADC_INPUTS_COUNT);

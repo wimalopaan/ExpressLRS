@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stdint.h>
+#include "WmAnalogPinPolicy.h"
 
 namespace WmInputConfig
 {
@@ -60,6 +61,14 @@ struct Config
     AdsInput ads[maxAnalogInputs];
     SwitchInput switches[maxSwitchInputs];
 };
+
+template<typename ChannelForPin>
+const char *validateWifiPins(const Config &config, int channelsPerUnit, ChannelForPin channelForPin)
+{
+    if (!WmAnalogPinPolicy::wifiCompatible(config.gpio, config.gpioCount, channelsPerUnit, channelForPin))
+        return "ADC2 conflicts WiFi";
+    return nullptr;
+}
 
 enum Dirty : uint8_t
 {

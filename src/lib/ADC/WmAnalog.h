@@ -20,6 +20,7 @@ void setReady();
 uint8_t localInputCount();
 bool configured();
 bool wifiCompatible();
+bool rfAllowed();
 
 // Configuration may set a CRSF fallback per remote-only channel before RF starts.
 void setRemoteFallback(uint8_t channel, uint16_t value);

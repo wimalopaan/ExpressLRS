@@ -10,6 +10,7 @@
 #include "config.h"
 #include "PWM.h"
 #include "WmAnalogArming.h"
+#include "WmAnalogPinPolicy.h"
 #include <atomic>
 #if defined(PLATFORM_ESP32)
 #include "esp_adc_cal.h"
@@ -36,6 +37,8 @@ static uint16_t adsCalibrating;
 
 uint8_t WmAnalog::localInputCount()
 {
+    if (!wifiCompatible())
+        return 0;
     int count = gpioInputCount();
 #ifdef WMI2C_ADS1015
     count += WmI2cInputs::analogCount();
@@ -45,6 +48,8 @@ uint8_t WmAnalog::localInputCount()
 
 bool WmAnalog::configured()
 {
+    if (!wifiCompatible())
+        return false;
     if (gpioInputCount())
         return true;
 #ifdef WMI2C_ADS1015
@@ -57,15 +62,20 @@ bool WmAnalog::configured()
 bool WmAnalog::wifiCompatible()
 {
 #if defined(PLATFORM_ESP32) && defined(WMESPNOW)
-    for (int ch = 0; ch < gpioInputCount(); ++ch) {
-        const int channel = digitalPinToAnalogChannel(GPIO_PIN_ADC_INPUTS[ch]);
-        if (channel >= SOC_ADC_MAX_CHANNEL_NUM) {
-            ERRLN("WM analog: ADC2 pin %d cannot be used with Wi-Fi", GPIO_PIN_ADC_INPUTS[ch]);
-            return false;
-        }
-    }
-#endif
+    static const bool compatible = [] {
+        return WmAnalogPinPolicy::wifiCompatible(
+            GPIO_PIN_ADC_INPUTS, gpioInputCount(), SOC_ADC_MAX_CHANNEL_NUM,
+            [](int pin) { return digitalPinToAnalogChannel(pin); });
+    }();
+    return compatible;
+#else
     return true;
+#endif
+}
+
+bool WmAnalog::rfAllowed()
+{
+    return WmAnalogPinPolicy::rfAllowed(firmwareOptions.is_airport, wifiCompatible());
 }
 
 static std::atomic<uint16_t> remoteFallback[CRSF_NUM_CHANNELS + CRSF_EXTRA_CHANNELS];
@@ -189,6 +199,8 @@ static int32_t adcToMilliVolts(uint32_t adc)
 
 bool WmAnalog::start()
 {
+    if (!wifiCompatible())
+        return false;
     const int gpioChannels = gpioInputCount();
     int localChannels = gpioChannels;
 #ifdef WMI2C_ADS1015
@@ -242,6 +254,8 @@ bool WmAnalog::start()
 
 void WmAnalog::sample(bool initial)
 {
+    if (!wifiCompatible())
+        return;
     const int maxAdcChannels = gpioInputCount();
     const float f = analogFilterCenti / 100.0f;
     for (int ch = 0; ch < maxAdcChannels; ++ch) {
