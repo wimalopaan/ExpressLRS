@@ -39,6 +39,10 @@ void sendMAVLinkTelemetryToBackpack(uint8_t *) {}
 #include "TXOTAConnector.h"
 #include "TXUSBConnector.h"
 
+#if defined(Regulatory_Domain_EU_CE_2400)
+#include "LbtPendingTx.h"
+#endif
+
 #if defined(PLATFORM_ESP8266)
 #include <user_interface.h>
 #endif
@@ -82,15 +86,32 @@ LQCALC<100> LqTQly;
 
 volatile bool busyTransmitting;
 #if defined(Regulatory_Domain_EU_CE_2400)
-// Set when LBT skips sending a packet, until its deferred TXdone has run. Only the main loop runs it.
-static volatile bool lbtTxDonePending;
-static void LbtSkippedTxDone()
+static LbtPendingTx::State lbtPendingTx;
+#if defined(PLATFORM_ESP32)
+static portMUX_TYPE lbtPendingTxMux = portMUX_INITIALIZER_UNLOCKED;
+#endif
+
+// Keep the pending state and the radio callback atomic with respect to the timer ISR.
+static void LbtSkippedTxDone(bool force = false)
 {
-  if (lbtTxDonePending)
-  {
-    lbtTxDonePending = false;
+#if defined(PLATFORM_ESP32)
+  portENTER_CRITICAL(&lbtPendingTxMux);
+#elif defined(PLATFORM_ESP8266)
+  noInterrupts();
+#endif
+  if (LbtPendingTx::take(lbtPendingTx, micros(), force))
     Radio.TXdoneCallback();
-  }
+#if defined(PLATFORM_ESP32)
+  portEXIT_CRITICAL(&lbtPendingTxMux);
+#elif defined(PLATFORM_ESP8266)
+  interrupts();
+#endif
+}
+
+static void ICACHE_RAM_ATTR LbtSkippedTxDoneFromTimer()
+{
+  if (LbtPendingTx::take(lbtPendingTx, 0, true))
+    Radio.TXdoneCallback();
 }
 #endif
 static volatile bool ModelUpdatePending;
@@ -648,9 +669,8 @@ void ICACHE_RAM_ATTR SendRCdataToRF()
   if (transmittingRadio == SX12XX_Radio_NONE)
   {
     // No packet will be sent due to LBT.
-    // Defer TXdoneCallback() to prepare for TLM when the IRQ is normally triggered.
-    lbtTxDonePending = true;
-    deferExecutionMicros(ExpressLRS_currAirRate_RFperfParams->TOA, LbtSkippedTxDone);
+    // Complete at the usual TX-done time, or before the next timer tick.
+    LbtPendingTx::start(lbtPendingTx, micros(), ExpressLRS_currAirRate_RFperfParams->TOA);
   }
   else
 #endif
@@ -671,8 +691,12 @@ void ICACHE_RAM_ATTR nonceAdvance()
 /*
  * Called as the TOCK timer ISR when there is a CRSF connection from the handset
  */
-void ICACHE_RAM_ATTR timerCallback()
+static void ICACHE_RAM_ATTR timerCallbackImpl()
 {
+#if defined(Regulatory_Domain_EU_CE_2400)
+  // Finish the previous slot before its nonce and telemetry state can change.
+  LbtSkippedTxDoneFromTimer();
+#endif
   /* If we are busy writing to EEPROM (committing config changes) then we just advance the nonces, i.e. no SPI traffic */
   if (commitInProgress)
   {
@@ -725,6 +749,17 @@ void ICACHE_RAM_ATTR timerCallback()
   TelemetryRcvPhase = ttrpTransmitting;
 
   SendRCdataToRF();
+}
+
+void ICACHE_RAM_ATTR timerCallback()
+{
+#if defined(Regulatory_Domain_EU_CE_2400) && defined(PLATFORM_ESP32)
+  portENTER_CRITICAL_ISR(&lbtPendingTxMux);
+#endif
+  timerCallbackImpl();
+#if defined(Regulatory_Domain_EU_CE_2400) && defined(PLATFORM_ESP32)
+  portEXIT_CRITICAL_ISR(&lbtPendingTxMux);
+#endif
 }
 
 static void UARTdisconnected()
@@ -812,7 +847,17 @@ static void ConfigChangeCommit()
   // Change params after the blocking finishes as a rate change will change the radio freq
   ChangeRadioParams();
   // Clear the commitInProgress flag so normal processing resumes
+#if defined(Regulatory_Domain_EU_CE_2400) && defined(PLATFORM_ESP32)
+  portENTER_CRITICAL(&lbtPendingTxMux);
+#elif defined(Regulatory_Domain_EU_CE_2400) && defined(PLATFORM_ESP8266)
+  noInterrupts();
+#endif
   commitInProgress = false;
+#if defined(Regulatory_Domain_EU_CE_2400) && defined(PLATFORM_ESP32)
+  portEXIT_CRITICAL(&lbtPendingTxMux);
+#elif defined(Regulatory_Domain_EU_CE_2400) && defined(PLATFORM_ESP8266)
+  interrupts();
+#endif
   devicesTriggerEvent(changes);
 }
 
@@ -830,7 +875,7 @@ static void WaitForTransmitComplete()
     if (xPortGetCoreID() == ARDUINO_RUNNING_CORE)
 #endif
     {
-      LbtSkippedTxDone();
+      LbtSkippedTxDone(true);
     }
 #endif
   }
@@ -844,10 +889,28 @@ static void CheckConfigChangePending()
     if (syncSpamCounter > 0)
       return;
 
-    // wait until no longer transmitting
+    // Close the LBT timer race between waiting and starting the commit.
+#if defined(Regulatory_Domain_EU_CE_2400)
+    do
+    {
+      WaitForTransmitComplete();
+#if defined(PLATFORM_ESP32)
+      portENTER_CRITICAL(&lbtPendingTxMux);
+#elif defined(PLATFORM_ESP8266)
+      noInterrupts();
+#endif
+      if (!busyTransmitting)
+        commitInProgress = true;
+#if defined(PLATFORM_ESP32)
+      portEXIT_CRITICAL(&lbtPendingTxMux);
+#elif defined(PLATFORM_ESP8266)
+      interrupts();
+#endif
+    } while (!commitInProgress);
+#else
     WaitForTransmitComplete();
-    // Set the commitInProgress flag to prevent any other RF SPI traffic during the commit from RX or scheduled TX
     commitInProgress = true;
+#endif
     // If telemetry expected in the next interval, the radio was in RX mode
     // and will skip sending the next packet when the timer resumes.
     // Return to normal send mode because if the skipped packet happened
@@ -1539,6 +1602,9 @@ void loop()
   checkBackpackUpdate();
   checkRebootTime(now);
 
+#if defined(Regulatory_Domain_EU_CE_2400)
+  LbtSkippedTxDone();
+#endif
   executeDeferredFunction(micros());
 
   HandleUARTin();
