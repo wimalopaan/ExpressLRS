@@ -13,6 +13,7 @@ json_flags = {}
 UIDbytes = ""
 define = ""
 target_name = env.get('PIOENV', '').upper()
+is_native = target_name in ("NATIVE", "NATIVE-ASAN")
 
 isRX = True if '_RX_' in target_name else False
 
@@ -162,7 +163,7 @@ wm_extensions_require_wmextension()
 def wm_extensions_disable_for_native():
     # unit tests are written for the upstream behaviour
     global build_flags
-    if target_name != "NATIVE":
+    if not is_native:
         return
     pattern = r"(^|\s)-D\s*WM\w+(=\S*)?(?=\s|$)"
     if any(re.search(pattern, x) for x in build_flags):
@@ -233,7 +234,7 @@ else:
 
 # Remove ISM_2400 domain flag if not unit test, it is defined per target config
 if fnmatch.filter(build_flags, '*Regulatory_Domain_ISM_2400*') and \
-        target_name != "NATIVE":
+        not is_native:
     build_flags = [f for f in build_flags if "Regulatory_Domain_ISM_2400" not in f]
 
 # Slim down the ESP8266 targets by not force-including float in scanf/printf
