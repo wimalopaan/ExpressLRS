@@ -37,9 +37,13 @@ Einmal vergebene Bits werden nicht umnummeriert oder wiederverwendet.
 | 18 | `00040000` | `WMI2C_PCAL8` | PCAL8-Eingänge
 |===
 
-Zum Dekodieren link:wm-features.html[`wm-features.html`] herunterladen und
-lokal im Browser öffnen. Die Seite funktioniert ohne Internet. Bei GitHub
-wird die HTML-Datei normalerweise als Quelltext angezeigt, nicht ausgeführt.
+Zum Dekodieren den
+https://htmlpreview.github.io/?https://github.com/wimalopaan/ExpressLRS/blob/wmextensions/docs/wm-features.html[Dekoder online öffnen]
+(über den Drittanbieterdienst htmlpreview.github.io).
+
+Alternativ link:wm-features.html[`wm-features.html`] herunterladen und lokal im
+Browser öffnen. Die Seite funktioniert dann ohne Internet. Der direkte Link
+zeigt bei GitHub nur den Quelltext.
 
 Die Bits beschreiben die für das jeweilige Target einkompilierten WM-Funktionen
 einschließlich ihrer Build-Abhängigkeiten. Sie zeigen weder den gewählten
