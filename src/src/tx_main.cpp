@@ -1683,6 +1683,9 @@ void loop()
   {
     devicesUpdate(now);
     checkRebootTime(now);
+#if defined(Regulatory_Domain_EU_CE_2400)
+    LbtSkippedTxDone();
+#endif
     executeDeferredFunction(micros());
     return;
   }
