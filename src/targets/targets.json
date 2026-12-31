@@ -1450,7 +1450,7 @@
         }
     },
     "generic": {
-        "name": "Generic targets used as a base",
+        "name": "Generic targets used as a Bbase",
         "tx_900": {
             "gemini": {
                 "product_name": "Generic ESP32 900MHz Gemini TX",

@@ -17,6 +17,9 @@ class WmFeatureDecoderTest(unittest.TestCase):
         firmware = re.findall(r"=\s*1u\s*<<\s*(\d+),\s*//\s*(WM[A-Z0-9_]+)", header)
         decoder = re.findall(r'\[\s*(\d+),\s*"(WM[A-Z0-9_]+)"\s*,', html)
         self.assertEqual(firmware, decoder)
+        doc = DECODER.with_name("WM-Features.adoc").read_text(encoding="utf-8")
+        table = re.findall(r"^\| (\d+) \| `[0-9A-F]{8}` \| `(WM[A-Z0-9_]+)` \|", doc, re.MULTILINE)
+        self.assertEqual(firmware, table)
         self.assertEqual(list(range(19)), [int(bit) for bit, _ in firmware])
         self.assertEqual(len(firmware), len({name for _, name in firmware}))
 
