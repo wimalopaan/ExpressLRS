@@ -28,6 +28,11 @@
 #include "WmWeb.h"
 
 #include "common.h"
+#if defined(TARGET_RX) && defined(WMEXTENSION) && defined(WMESPNOW) && \
+    defined(WMRX_WEBSOCKET) && !defined(WMESPNOW_SLAVE) && defined(PLATFORM_ESP32)
+#include "WmRxCertificate.h"
+#include "WmRxWebSocketSettings.h"
+#endif
 #include "RxRadioMode.h"
 #include "rxtx_intf.h"
 #include "POWERMGNT.h"
@@ -701,6 +706,10 @@ static void GetConfiguration(AsyncWebServerRequest *request)
     settings["target"] = &target_name[4];
     settings["version"] = VERSION;
     settings["git-commit"] = commit;
+#if defined(TARGET_RX) && defined(WMEXTENSION) && defined(WMESPNOW) && \
+    defined(WMRX_WEBSOCKET) && !defined(WMESPNOW_SLAVE) && defined(PLATFORM_ESP32)
+    settings["wm-rx-websocket"] = true;
+#endif
 #if defined(TARGET_TX) && defined(PLATFORM_ESP32) && defined(WMEXTENSION) && defined(WMRXTX_ANALOG) && defined(WMESPNOW)
     if (!firmwareOptions.is_airport) {
       const auto pins = settings["wm_adc2_pins"].to<JsonArray>();
@@ -1445,6 +1454,38 @@ static void startServices()
   {
       server.on(asset.path, WebUpdateSendContent);
   }
+#if defined(TARGET_RX) && defined(WMEXTENSION) && defined(WMESPNOW) && \
+    defined(WMRX_WEBSOCKET) && !defined(WMESPNOW_SLAVE) && defined(PLATFORM_ESP32)
+  server.on("/wm-websocket-settings", HTTP_POST, [](AsyncWebServerRequest *request) {
+    if (connectionState != wifiUpdate || isArmed) {
+      request->send(409, "text/plain", "Stop RF and disarm first");
+      return;
+    }
+    if (!request->hasParam("password", true)) {
+      request->send(400, "text/plain", "Password missing");
+      return;
+    }
+    const String password = request->getParam("password", true)->value();
+    if (!WmRxWebSocketSettings::setPassword(password.c_str())) {
+      request->send(400, "text/plain", "Invalid password or save failed");
+      return;
+    }
+    request->send(200, "text/plain", "Saved. Reboot to apply.");
+  });
+  server.on("/wm-websocket-certificate.crt", HTTP_GET, [](AsyncWebServerRequest *request) {
+    if (connectionState != wifiUpdate || isArmed) {
+      request->send(409, "text/plain", "Stop RF and disarm first");
+      return;
+    }
+    if (!WmRxCertificate::generate()) {
+      request->send(500, "text/plain", "Certificate generation failed");
+      return;
+    }
+    AsyncWebServerResponse *response = request->beginResponse(200, "application/x-x509-ca-cert", WmRxCertificate::authority());
+    response->addHeader("Content-Disposition", "attachment; filename=\"elrs-rx-ca.crt\"");
+    request->send(response);
+  });
+#endif
   server.on("/networks.json", WebUpdateSendNetworks);
   server.on("/sethome", WebUpdateSetHome);
   server.on("/forget", WebUpdateForget);

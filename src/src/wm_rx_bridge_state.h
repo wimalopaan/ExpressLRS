@@ -52,6 +52,14 @@ public:
         haveExtra = true;
     }
 
+    void invalidateChannels()
+    {
+        haveRc = false;
+        haveExtra = false;
+    }
+
+    bool rcTimedOut(uint32_t now) const { return haveRc && uint32_t(now - lastRc) >= RcTimeoutUs; }
+
     inline __attribute__((always_inline)) void rfTentative() { rfBusy = true; }
     inline __attribute__((always_inline)) void rfConnected() { rfBusy = true; rfEverConnected = true; }
     inline __attribute__((always_inline)) void rfLost() { rfBusy = false; }

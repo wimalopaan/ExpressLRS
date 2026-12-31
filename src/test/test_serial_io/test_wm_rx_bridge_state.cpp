@@ -1,6 +1,123 @@
 #include "unity.h"
 #include "../../lib/LED/WmRxBridgeLed.h"
 #include "../../src/wm_rx_bridge_state.h"
+#include "../../src/wm_rx_control_state.h"
+#include "../../src/wm_rx_websocket_failure.h"
+#include "../../src/wm_rx_websocket_origin.h"
+
+void test_wm_rx_websocket_failure_is_scoped_to_session()
+{
+    WmRxWebSocketFailure failed;
+    failed.mark(1);
+    TEST_ASSERT_TRUE(failed.affects(1));
+    TEST_ASSERT_FALSE(failed.affects(2));
+    failed.mark(2);
+    failed.mark(1);
+    TEST_ASSERT_TRUE(failed.affects(2));
+    TEST_ASSERT_FALSE(failed.affects(1));
+}
+
+void test_wm_rx_websocket_origin()
+{
+    const char *remote = "https://wimalopaan.github.io";
+    TEST_ASSERT_TRUE(wmRxWebSocketOriginAllowed(remote, remote));
+    TEST_ASSERT_TRUE(wmRxWebSocketOriginAllowed("http://localhost:8080", remote));
+    TEST_ASSERT_FALSE(wmRxWebSocketOriginAllowed("http://localhost:8081", remote));
+    TEST_ASSERT_FALSE(wmRxWebSocketOriginAllowed("http://localhost.evil:8080", remote));
+    TEST_ASSERT_FALSE(wmRxWebSocketOriginAllowed("https://example.com", remote));
+    TEST_ASSERT_FALSE(wmRxWebSocketOriginAllowed(nullptr, remote));
+}
+
+void test_wm_rx_websocket_priority_and_failsafe()
+{
+    WmRxControlState control;
+    uint32_t channels[WmRxBridgeState::ChannelCount]{};
+    control.bridgeState().setPeer(true, 1);
+    control.bridgeState().addOrigin(0xea);
+    TEST_ASSERT_TRUE(control.ownsOrigin(0xea, true));
+    control.bridgeState().setChannels(channels, false, 1);
+    TEST_ASSERT_TRUE(control.active(2, 255, true));
+    TEST_ASSERT_FALSE(control.connectWebSocket(2, true));
+    TEST_ASSERT_TRUE(control.active(2, 255, true));
+
+    TEST_ASSERT_TRUE(control.connectWebSocket(2, false));
+    TEST_ASSERT_FALSE(control.controlAllowed());
+    TEST_ASSERT_FALSE(control.acceptsBridge(true));
+    TEST_ASSERT_FALSE(control.ownsOrigin(0xea, true));
+    control.webSocketState().addOrigin(0xef);
+    TEST_ASSERT_TRUE(control.ownsOrigin(0xef, true));
+    TEST_ASSERT_FALSE(control.active(3, 255, true));
+    channels[0] = 1234;
+    control.webSocketState().setChannels(channels, false, 4);
+    TEST_ASSERT_TRUE(control.active(5, 255, true));
+    TEST_ASSERT_EQUAL_UINT32(1234, control.selected().data()[0]);
+    control.disconnectWebSocket(false, true);
+    TEST_ASSERT_FALSE(control.ownsOrigin(0xef, true));
+    TEST_ASSERT_TRUE(control.ownsOrigin(0xea, true));
+    TEST_ASSERT_TRUE(control.controlAllowed());
+    TEST_ASSERT_FALSE(control.active(6, 255, true));
+    control.bridgeState().setChannels(channels, false, 7);
+    TEST_ASSERT_TRUE(control.active(8, 255, true));
+
+    TEST_ASSERT_TRUE(control.connectWebSocket(3, false));
+    control.webSocketState().setChannels(channels, false, 10);
+    TEST_ASSERT_FALSE(control.active(100010, 255, true));
+    TEST_ASSERT_TRUE(control.expireWebSocket(100010));
+    control.webSocketState().setChannels(channels, false, 100011);
+    TEST_ASSERT_FALSE(control.active(100012, 255, true));
+    TEST_ASSERT_FALSE(control.acceptsWebSocket(true));
+}
+
+void test_wm_rx_websocket_preserves_rf_and_model_priority()
+{
+    WmRxControlState control;
+    uint32_t channels[WmRxBridgeState::ChannelCount]{};
+    TEST_ASSERT_TRUE(control.connectWebSocket(1, false));
+    control.webSocketState().setModel(8);
+    control.webSocketState().setChannels(channels, false, 1);
+    TEST_ASSERT_FALSE(control.active(2, 7, true));
+    control.webSocketState().setModel(7);
+    control.webSocketState().setChannels(channels, false, 3);
+    TEST_ASSERT_TRUE(control.active(4, 7, true));
+    control.rfTentative();
+    TEST_ASSERT_FALSE(control.active(5, 7, true));
+    control.rfConnected();
+    control.rfLost();
+    TEST_ASSERT_FALSE(control.acceptsWebSocket(true));
+    TEST_ASSERT_FALSE(control.active(6, 7, true));
+    control.disconnectWebSocket(false, true);
+    TEST_ASSERT_FALSE(control.controlAllowed());
+}
+
+void test_wm_rx_websocket_reconnect_requires_fresh_disarm()
+{
+    WmRxControlState control;
+    uint32_t channels[WmRxBridgeState::ChannelCount]{};
+    TEST_ASSERT_TRUE(control.connectWebSocket(1, false));
+    control.webSocketState().setModel(7);
+    control.setWebSocketChannels(channels, true, 1, 7, true);
+    TEST_ASSERT_TRUE(control.active(2, 7, true));
+    TEST_ASSERT_TRUE(control.expireWebSocket(100001));
+    control.disconnectWebSocket(true, true);
+
+    TEST_ASSERT_TRUE(control.connectWebSocket(2, true));
+    control.webSocketState().setModel(7);
+    control.setWebSocketChannels(channels, true, 100002, 7, true);
+    TEST_ASSERT_FALSE(control.active(100003, 7, true));
+    control.disconnectWebSocket(true, true);
+    TEST_ASSERT_TRUE(control.connectWebSocket(3, true));
+    control.webSocketState().setModel(7);
+    control.setWebSocketChannels(channels, false, 100004, 8, true);
+    TEST_ASSERT_FALSE(control.active(100005, 7, true));
+    control.setWebSocketChannels(channels, false, 100006, 7, true);
+    TEST_ASSERT_TRUE(control.active(100007, 7, true));
+    TEST_ASSERT_FALSE(control.selected().armed());
+
+    control.setWebSocketChannels(channels, true, 100008, 7, true);
+    control.disconnectWebSocket(true, true);
+    control.bridgePaired();
+    TEST_ASSERT_FALSE(control.connectWebSocket(4, true));
+}
 
 void test_wm_rx_bridge_rf_priority_is_latched_until_reboot()
 {

@@ -1,6 +1,9 @@
 #if defined(WMEXTENSION) && defined(WMESPNOW) && defined(TARGET_RX)
 
 #include "rx_espnow.h"
+#if defined(WMRX_WEBSOCKET) && !defined(WMESPNOW_SLAVE) && defined(PLATFORM_ESP32)
+#include "wm_rx_websocket.h"
+#endif
 
 #include <cstring>
 
@@ -143,6 +146,9 @@ void EspNowConnector::start()
 #endif
     reportedErrors = 0;
     state = State::Ready;
+#if defined(WMRX_WEBSOCKET) && !defined(WMESPNOW_SLAVE) && defined(PLATFORM_ESP32)
+    WmRxWebSocket::start(radio.channel());
+#endif
 }
 
 void EspNowConnector::stop()
@@ -153,6 +159,9 @@ void EspNowConnector::stop()
     if (running())
     {
         state = State::Stopping;
+#if defined(WMRX_WEBSOCKET) && !defined(WMESPNOW_SLAVE) && defined(PLATFORM_ESP32)
+        WmRxWebSocket::stop();
+#endif
         radio.stop();
     }
     state = State::Stopped;
@@ -178,6 +187,10 @@ void EspNowConnector::poll()
             recoverRadio();
         return;
     case State::Ready:
+#if defined(WMRX_WEBSOCKET) && !defined(WMESPNOW_SLAVE) && defined(PLATFORM_ESP32)
+        updateConnection(micros());
+        WmRxWebSocket::poll();
+#endif
         if (connectionState > MODE_STATES)
             return;
         if (InBindingMode || !config.GetIsBound())
@@ -285,6 +298,9 @@ void EspNowConnector::recoverRadio()
 void EspNowConnector::restartRadio()
 {
     state = State::Recovering;
+#if defined(WMRX_WEBSOCKET) && !defined(WMESPNOW_SLAVE) && defined(PLATFORM_ESP32)
+    WmRxWebSocket::stop();
+#endif
     const uint32_t now = micros();
     link.reset(uid, mac, EspNowRadio::newSession(), now);
     updateConnection(now);

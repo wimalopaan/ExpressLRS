@@ -8,6 +8,7 @@ import {autocomplete} from "../utils/autocomplete.js"
 class WifiPanel extends LitElement {
 
     @query('#sethome') accessor form
+    @query('#wss-settings') accessor wssForm
     @query('[name="network"]') accessor network
     @query('[name="password"]') accessor password
 
@@ -137,7 +138,32 @@ class WifiPanel extends LitElement {
                     Connect to Home network: ${elrsState.options['wifi-ssid']}
                 </a>
             </div>
+            ${elrsState.settings['wm-rx-websocket'] ? html`
+                <div class="mui-panel">
+                    <div class="mui--text-title">WebSocket control</div>
+                    <p>The updater uses unprotected HTTP. Set up only on a trusted network:
+                        the password can be intercepted and the certificate can be replaced.</p>
+                    <form id="wss-settings" class="mui-form" @submit="${this._saveWssPassword}">
+                        <div class="mui-textfield">
+                            <input id="wss-password" name="password" type="password" autocomplete="new-password" maxlength="32"
+                                   pattern="[ -~]{12,32}"/>
+                            <label for="wss-password">WSS access point password (12-32 printable ASCII characters; empty disables)</label>
+                        </div>
+                        <button class="mui-btn mui-btn--primary" type="submit">Save WSS password</button>
+                    </form>
+                    <a href="/wm-websocket-certificate.crt">Download receiver CA certificate</a>
+                </div>
+            ` : ''}
         `
+    }
+
+    _saveWssPassword(event) {
+        event.preventDefault()
+        if (!this.wssForm.reportValidity()) return
+        const data = new FormData(this.wssForm)
+        this.wssForm.reset()
+        postWithFeedback('WebSocket control', 'Could not save WSS password',
+            '/wm-websocket-settings', () => data)(event)
     }
 
     _handleChange(event) {

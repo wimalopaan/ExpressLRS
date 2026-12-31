@@ -11,6 +11,9 @@
 #include "options.h"
 #include "rx_espnow.h"
 #endif
+#if defined(WMESPNOW) && defined(WMRX_WEBSOCKET) && !defined(WMESPNOW_SLAVE) && defined(PLATFORM_ESP32)
+#include "wm_rx_websocket.h"
+#endif
 #if defined(WMMULTISWITCH)
 #include "WmMultiSwitchDevice.h"
 #endif
@@ -57,6 +60,9 @@ void registerConnectors(CRSFRouter &router)
 #if defined(WMESPNOW)
     if (EspNowConnector::enabled())
         router.addConnector(&espNow);
+#if defined(WMRX_WEBSOCKET) && !defined(WMESPNOW_SLAVE) && defined(PLATFORM_ESP32)
+    router.addConnector(WmRxWebSocket::connector());
+#endif
 #else
     (void)router;
 #endif

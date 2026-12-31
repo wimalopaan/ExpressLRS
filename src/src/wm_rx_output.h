@@ -20,6 +20,16 @@ void setPeer(bool present, uint32_t generation);
 void setModel(uint8_t model);
 bool setChannels(const uint32_t *channels, bool armed, uint32_t now);
 void setExtraChannels(const uint32_t *channels, uint32_t now);
+#if defined(WMRX_WEBSOCKET) && defined(PLATFORM_ESP32)
+bool connectWebSocket(uint32_t generation);
+void disconnectWebSocket();
+void addWebSocketOrigin(uint8_t address);
+bool webSocketControlPaired();
+bool webSocketTimedOut(uint32_t now);
+void setWebSocketModel(uint8_t model);
+bool setWebSocketChannels(const uint32_t *channels, bool armed, uint32_t now);
+void setWebSocketExtraChannels(const uint32_t *channels, uint32_t now);
+#endif
 #else
 static inline bool bridgeActive() { return false; }
 static inline bool copyBridgeChannels(uint32_t *, bool = false, bool * = nullptr) { return false; }
