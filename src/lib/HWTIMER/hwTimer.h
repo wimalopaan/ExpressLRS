@@ -91,10 +91,6 @@ public:
      */
     static void phaseShift(int32_t newPhaseShift);
 
-    // Exclude the timer callback during a short main-loop state transition.
-    static void lockCallback();
-    static void unlockCallback();
-
 #if defined(PLATFORM_ESP32) && defined(TARGET_TX)
     /**
      * @brief Set the time since the last tick, to restore the tick grid after ticks were blocked.
