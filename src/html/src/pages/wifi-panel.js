@@ -141,17 +141,19 @@ class WifiPanel extends LitElement {
             ${elrsState.settings['wm-rx-websocket'] ? html`
                 <div class="mui-panel">
                     <div class="mui--text-title">WebSocket control</div>
-                    <p>The updater uses unprotected HTTP. Set up only on a trusted network:
+                    <p>The access point password defaults to the binding phrase the firmware was built with
+                        (8-32 characters). Changing the binding phrase here does not change it.
+                        The updater uses unprotected HTTP. Set up only on a trusted network:
                         the password can be intercepted and the certificate can be replaced.</p>
                     <form id="wss-settings" class="mui-form" @submit="${this._saveWssPassword}">
                         <div class="mui-textfield">
                             <input id="wss-password" name="password" type="password" autocomplete="new-password" maxlength="32"
-                                   pattern="[ -~]{12,32}"/>
-                            <label for="wss-password">WSS access point password (12-32 printable ASCII characters; empty disables)</label>
+                                   pattern="[ -~]{8,32}"/>
+                            <label for="wss-password">WSS access point password (8-32 printable ASCII characters; empty uses the binding phrase of the build)</label>
                         </div>
                         <button class="mui-btn mui-btn--primary" type="submit">Save WSS password</button>
                     </form>
-                    <a href="/wm-websocket-certificate.crt">Download receiver CA certificate</a>
+                    <a href="/wm-websocket-certificate.crt">Download CA certificate (same for all receivers, import once)</a>
                 </div>
             ` : ''}
         `

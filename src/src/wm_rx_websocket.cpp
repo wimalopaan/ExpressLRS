@@ -264,7 +264,7 @@ bool start(uint8_t channel)
     if (server)
         return true;
     char password[WmRxWebSocketSettings::MaxPasswordLength + 1]{};
-    if (!WmRxWebSocketSettings::readPassword(password, sizeof(password)) || !WmRxCertificate::load())
+    if (!WmRxWebSocketSettings::readPassword(password, sizeof(password)))
         return false;
     char ssid[32];
     uint8_t mac[6];
@@ -281,10 +281,10 @@ bool start(uint8_t channel)
         return false;
     }
     httpd_ssl_config_t config = HTTPD_SSL_CONFIG_DEFAULT();
-    config.cacert_pem = reinterpret_cast<const uint8_t *>(WmRxCertificate::certificate());
-    config.cacert_len = std::strlen(WmRxCertificate::certificate()) + 1;
-    config.prvtkey_pem = reinterpret_cast<const uint8_t *>(WmRxCertificate::privateKey());
-    config.prvtkey_len = std::strlen(WmRxCertificate::privateKey()) + 1;
+    config.cacert_pem = reinterpret_cast<const uint8_t *>(WmRxCertificate::Certificate);
+    config.cacert_len = sizeof(WmRxCertificate::Certificate);
+    config.prvtkey_pem = reinterpret_cast<const uint8_t *>(WmRxCertificate::PrivateKey);
+    config.prvtkey_len = sizeof(WmRxCertificate::PrivateKey);
     if (httpd_ssl_start(&server, &config) != ESP_OK)
     {
         server = nullptr;

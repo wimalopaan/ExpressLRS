@@ -7,7 +7,9 @@ import fnmatch
 import time
 import re
 import elrs_helpers
+import wm_wss_password
 
+wss_phrase = None
 build_flags = env.get('BUILD_FLAGS', [])
 json_flags = {}
 UIDbytes = ""
@@ -68,8 +70,10 @@ def process_json_flag(define):
         json_flags['lock-on-first-connection'] = True
 
 def process_build_flag(define):
+    global wss_phrase
     if define.startswith("-D") or define.startswith("!-D"):
         if "MY_BINDING_PHRASE" in define:
+            wss_phrase = wm_wss_password.binding_phrase(define)
             bindingPhraseHash = hashlib.md5(define.encode()).digest()
             UIDbytes = ",".join(list(map(str, bindingPhraseHash))[0:6])
             define = "-DMY_UID=" + UIDbytes
@@ -198,6 +202,18 @@ def wm_tx_only_extensions():
 
 wm_tx_only_extensions()
 
+def wm_wss_default_password():
+    if not isRX or not any(re.search(r"(^|\s)-D\s*WMRX_WEBSOCKET(=\S*)?(\s|$)", x) for x in build_flags):
+        return
+    flag = wm_wss_password.default_password_flag(wss_phrase)
+    if flag:
+        build_flags.append(flag)
+    else:
+        print("WARNING: no binding phrase with 8-32 printable ASCII characters, "
+              "set the WSS password in the web UI")
+
+wm_wss_default_password()
+
 if '-DRADIO_SX127X=1' in build_flags or '-DRADIO_LR1121=1' in build_flags or '-DRADIO_LR2021=1' in build_flags:
     # disallow setting 2400s for 900
     if '-DRADIO_SX127X=1' in build_flags and \
@@ -263,7 +279,8 @@ if env.GetOption("clean"):
 
 env['OPTIONS_JSON'] = json_flags
 env['BUILD_FLAGS'] = build_flags
-sys.stdout.write("\nbuild flags: %s\n\n" % build_flags)
+sys.stdout.write("\nbuild flags: %s\n\n" % [
+    "-DWMRX_WSS_DEFAULT_PASSWORD=<hidden>" if "WMRX_WSS_DEFAULT_PASSWORD" in x else x for x in build_flags])
 
 if fnmatch.filter(build_flags, '*PLATFORM_ESP32*'):
     sys.stdout.write("\u001b[32mBuilding for ESP32 Platform\n")

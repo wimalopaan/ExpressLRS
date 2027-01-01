@@ -13,7 +13,7 @@ bool setPassword(const char *password)
     if (!password)
         return false;
     const size_t length = strnlen(password, MaxPasswordLength + 1);
-    if (length != 0 && (length < 12 || length > MaxPasswordLength))
+    if (length != 0 && (length < MinPasswordLength || length > MaxPasswordLength))
         return false;
     for (size_t i = 0; i < length; ++i)
         if (password[i] < 0x20 || password[i] > 0x7e)
@@ -32,12 +32,26 @@ bool readPassword(char *password, size_t capacity)
 {
     if (!password || capacity < MaxPasswordLength + 1)
         return false;
-    nvs_handle_t handle;
-    if (nvs_open("wmrxws", NVS_READONLY, &handle) != ESP_OK)
-        return false;
     size_t size = capacity;
-    const bool ok = nvs_get_str(handle, "password", password, &size) == ESP_OK && size >= 13;
-    nvs_close(handle);
+    nvs_handle_t handle;
+    esp_err_t result = nvs_open("wmrxws", NVS_READONLY, &handle);
+    if (result == ESP_OK)
+    {
+        result = nvs_get_str(handle, "password", password, &size);
+        nvs_close(handle);
+    }
+#if defined(WMRX_WSS_DEFAULT_PASSWORD)
+    // Nothing or an empty password saved: use the binding phrase of the build.
+    if (result == ESP_ERR_NVS_NOT_FOUND || (result == ESP_OK && size == 1))
+    {
+        static const char defaultPassword[] = {WMRX_WSS_DEFAULT_PASSWORD, 0};
+        static_assert(sizeof(defaultPassword) <= MaxPasswordLength + 1, "WSS password too long");
+        std::memcpy(password, defaultPassword, sizeof(defaultPassword));
+        size = sizeof(defaultPassword);
+        result = ESP_OK;
+    }
+#endif
+    const bool ok = result == ESP_OK && size > MinPasswordLength; // size includes the NUL
     if (!ok)
         password[0] = '\0';
     return ok;

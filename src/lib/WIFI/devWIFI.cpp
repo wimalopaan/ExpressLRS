@@ -1473,15 +1473,7 @@ static void startServices()
     request->send(200, "text/plain", "Saved. Reboot to apply.");
   });
   server.on("/wm-websocket-certificate.crt", HTTP_GET, [](AsyncWebServerRequest *request) {
-    if (connectionState != wifiUpdate || isArmed) {
-      request->send(409, "text/plain", "Stop RF and disarm first");
-      return;
-    }
-    if (!WmRxCertificate::generate()) {
-      request->send(500, "text/plain", "Certificate generation failed");
-      return;
-    }
-    AsyncWebServerResponse *response = request->beginResponse(200, "application/x-x509-ca-cert", WmRxCertificate::authority());
+    AsyncWebServerResponse *response = request->beginResponse(200, "application/x-x509-ca-cert", WmRxCertificate::Authority);
     response->addHeader("Content-Disposition", "attachment; filename=\"elrs-rx-ca.crt\"");
     request->send(response);
   });

@@ -250,6 +250,98 @@ Master, Slaves und Bridge müssen das aktuelle ESP-NOW-Protokoll V6 verwenden;
 ältere V6-Discovery-Formate sind ebenfalls inkompatibel.
 Bei verlorenem Sende-ACK können erweiterte Frames erneut ankommen.
 
+[[wss-steuerung]]
+=== Steuerung per WLAN (WSS) ohne Handsender
+
+Ein ESP32-RX-Master kann ein eigenes WLAN aufspannen und CRSF-Daten über
+eine verschlüsselte WebSocket-Verbindung (`wss://10.0.0.1/crsf`) annehmen.
+Damit lässt sich das Modell zum Beispiel mit dem
+https://wimalopaan.github.io/CoreTx/[CoreTx-Websimulator] aus dem Browser
+steuern (link:https://github.com/wimalopaan/CoreTx[CoreTx-Projekt]).
+
+WARNING: Erst ohne Propeller bzw. aufgebockt testen und den Failsafe prüfen.
+
+==== Firmware bauen
+
+Nötig sind `-DWMEXTENSION -DWMESPNOW -DWMRX_WEBSOCKET` für ein ESP32-RX-Target
+mit vollständigem HF-Layout, ohne `WMESPNOW_SLAVE`.
+
+Das WLAN-Passwort ist automatisch die Bindphrase aus `MY_BINDING_PHRASE`,
+wenn sie 8–32 druckbare ASCII-Zeichen hat. Andernfalls, oder um ein anderes
+Passwort zu verwenden, im WLAN-Update-Modus unter _WebSocket control_ ein
+Passwort speichern und den Empfänger neu starten. Leer speichern stellt die
+Bindphrase wieder her. Ohne beides bleibt WSS aus. Eine nur in der
+Weboberfläche gesetzte Bindphrase ändert das WLAN-Passwort nicht.
+
+==== Zertifikat einmalig eintragen
+
+Alle Empfänger verwenden dasselbe Zertifikat. Das CA-Zertifikat muss deshalb
+nur einmal je PC bzw. Tablet eingetragen werden:
+
+. Empfänger in den WLAN-Update-Modus bringen und die Weboberfläche öffnen
+  (im Standardfall WLAN `ExpressLRS RX`, Passwort `expresslrs`,
+  `http://10.0.0.1`).
+. Unter _WebSocket control_ _Download CA certificate_ wählen
+  (`http://10.0.0.1/wm-websocket-certificate.crt`).
+. Die Datei `elrs-rx-ca.crt` als vertrauenswürdige Zertifizierungsstelle
+  importieren:
+Chrome/Chromium (Linux):: `chrome://certificate-manager`, eigene bzw. lokale
+  Zertifikate, unter den vertrauenswürdigen Zertifikaten importieren.
+Firefox:: Einstellungen → Datenschutz & Sicherheit → _Zertifikate anzeigen_ →
+  _Zertifizierungsstellen_ → _Importieren_, Vertrauen für Websites wählen.
+Windows (Chrome, Edge):: Datei öffnen → _Zertifikat installieren_ → Speicher
+  _Vertrauenswürdige Stammzertifizierungsstellen_.
+Android:: Einstellungen → Sicherheit → Zertifikat installieren →
+  _CA-Zertifikat_ (Menünamen je nach Gerät verschieden).
+. Den Browser neu starten.
+
+Die CA ist auf `10.0.0.1` beschränkt. Der zugehörige Serverschlüssel steht
+öffentlich im Quelltext; den Zugang schützt allein das WLAN-Passwort, daher
+eine nicht leicht zu erratende Bindphrase wählen. iOS/iPadOS lehnt das lange
+gültige Zertifikat voraussichtlich ab.
+
+==== Verbinden
+
+. Den CoreTx-Simulator öffnen, solange noch eine Internetverbindung besteht.
+. Handsender ausschalten und den Empfänger neu starten. WSS nimmt keine
+  Steuerdaten an, wenn seit dem Start eine ELRS-Funkverbindung bestanden hat.
+. Den PC mit dem WLAN `ELRS-WSS-xxxxxx` verbinden (Passwort siehe oben).
+  Das Netz hat keinen Internetzugang und erlaubt nur ein Gerät.
+. Im Simulator _Externe Geräte_ einschalten, als Empfänger-WebSocket
+  `wss://10.0.0.1/crsf` eintragen und _Über WLAN verbinden_ wählen. Fragt der
+  Browser nach dem Zugriff auf das lokale Netzwerk, diesen erlauben.
+. Zum Senden im simulierten Sender das externe Modul aktivieren.
+
+Ohne Verbindung wechselt der Empfänger nach `AUTO_WIFI_ON_INTERVAL` (oft
+60 Sekunden) in den Update-Modus; dann verschwindet `ELRS-WSS-…`, und der
+Empfänger muss neu gestartet werden.
+
+Beim Verbinden muss das Modell entschärft sein. Den Browser-Tab im
+Vordergrund lassen, sonst kann die Sitzung abbrechen. Ist Model Match aktiv,
+muss die Model-ID passen.
+
+Angenommen werden nur Seiten von `https://wimalopaan.github.io` und
+`http://localhost:8080`; eine andere Herkunft statt der ersten lässt sich mit
+`WMRX_WEBSOCKET_ORIGIN` beim Bauen festlegen.
+
+==== Protokoll
+
+Über `wss://10.0.0.1/crsf` werden gewöhnliche CRSF-Frames in binären
+WebSocket-Nachrichten übertragen, ohne zusätzlichen Rahmen oder Anmeldung.
+
+* Eine Nachricht an den Empfänger darf höchstens 255 Byte lang und nicht
+  fragmentiert sein; sie kann mehrere Frames enthalten. Vom Empfänger kommt je
+  Nachricht ein Frame.
+* Kanäle (`0x16`) müssen spätestens alle 100 ms gesendet werden. Nach dem
+  ersten Kanal-Frame trennt der Empfänger sonst die Verbindung. CH17–32
+  (`0x26`, mit `WMCRSF_CHAN_EXT`) verfallen ebenfalls nach 100 ms, halten die
+  Verbindung aber nicht offen.
+* Telemetrie, Geräte-Ping und Parameter funktionieren wie über die serielle
+  Schnittstelle. Die Absenderadressen `0xD0`–`0xD2` sind für die
+  ESP-NOW-Slaves reserviert.
+* Eigene Clients außerhalb des Browsers müssen einen erlaubten `Origin`-Header
+  senden.
+
 == Multiswitch: Schalt- und Lichtfunktionen am Empfänger
 
 `WMMULTISWITCH` kann über die normale ELRS-Strecke, als ESP-NOW-Slave oder

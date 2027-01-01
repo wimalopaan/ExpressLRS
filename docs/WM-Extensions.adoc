@@ -238,6 +238,93 @@ nor encryption. Master, slaves and bridge must use the current ESP-NOW
 protocol V6; earlier V6 discovery formats are also incompatible. If a send
 acknowledgement is lost, extended frames can arrive more than once.
 
+[[wss-control]]
+=== Wi-Fi control (WSS) without a handset
+
+An ESP32 RX master can open its own Wi-Fi network and accept CRSF data over an
+encrypted WebSocket (`wss://10.0.0.1/crsf`). This allows controlling the model
+from a browser, for example with the
+https://wimalopaan.github.io/CoreTx/[CoreTx web simulator]
+(link:https://github.com/wimalopaan/CoreTx[CoreTx project]).
+
+WARNING: Test without propellers or with the model raised, and check failsafe.
+
+==== Building the firmware
+
+Use `-DWMEXTENSION -DWMESPNOW -DWMRX_WEBSOCKET` for an ESP32 RX target with a
+complete RF layout, without `WMESPNOW_SLAVE`.
+
+The Wi-Fi password is automatically the binding phrase from `MY_BINDING_PHRASE`
+if it has 8–32 printable ASCII characters. Otherwise, or to use a different
+password, save one under _WebSocket control_ in Wi-Fi update mode and reboot the
+receiver. Saving an empty value restores the binding phrase. Without either,
+WSS stays off. A binding phrase set only in the web UI does not change the Wi-Fi
+password.
+
+==== Installing the certificate once
+
+All receivers use the same certificate, so the CA certificate has to be
+installed only once per PC or tablet:
+
+. Put the receiver into Wi-Fi update mode and open its web UI (by default
+  network `ExpressLRS RX`, password `expresslrs`, `http://10.0.0.1`).
+. Under _WebSocket control_ choose _Download CA certificate_
+  (`http://10.0.0.1/wm-websocket-certificate.crt`).
+. Import `elrs-rx-ca.crt` as a trusted certificate authority:
+Chrome/Chromium (Linux):: `chrome://certificate-manager`, custom/local
+  certificates, import into the trusted certificates.
+Firefox:: Settings → Privacy & Security → _View Certificates_ → _Authorities_ →
+  _Import_, trust it for websites.
+Windows (Chrome, Edge):: Open the file → _Install Certificate_ → store
+  _Trusted Root Certification Authorities_.
+Android:: Settings → Security → install a certificate → _CA certificate_ (menu
+  names differ between devices).
+. Restart the browser.
+
+The CA is restricted to `10.0.0.1`. The matching server key is public in the
+source code; only the Wi-Fi password protects access, so choose a binding phrase
+that is hard to guess. iOS/iPadOS is expected to reject the long-lived
+certificate.
+
+==== Connecting
+
+. Open the CoreTx simulator while you still have Internet access.
+. Switch off the handset and reboot the receiver. WSS accepts no control data
+  if an ELRS radio link has existed since boot.
+. Connect the PC to the Wi-Fi network `ELRS-WSS-xxxxxx` (password see above).
+  It has no Internet access and allows one device only.
+. In the simulator enable _External devices_, enter `wss://10.0.0.1/crsf` as
+  receiver WebSocket and choose _Connect via Wi-Fi_. If the browser asks for
+  local network access, allow it.
+. To send, enable the external module in the simulated transmitter.
+
+Without a connection the receiver enters update mode after
+`AUTO_WIFI_ON_INTERVAL` (often 60 seconds); `ELRS-WSS-…` then disappears and the
+receiver has to be rebooted.
+
+The model must be disarmed when connecting. Keep the browser tab in the
+foreground, otherwise the session may drop. With Model Match enabled, the model
+ID must match.
+
+Only pages from `https://wimalopaan.github.io` and `http://localhost:8080` are
+accepted; `WMRX_WEBSOCKET_ORIGIN` replaces the first origin at build time.
+
+==== Protocol
+
+`wss://10.0.0.1/crsf` carries ordinary CRSF frames in binary WebSocket messages,
+without additional framing or login.
+
+* A message to the receiver may be at most 255 bytes long and must not be
+  fragmented; it may contain several frames. Each message from the receiver
+  holds one frame.
+* Channels (`0x16`) must be sent at least every 100 ms. After the first channel
+  frame the receiver otherwise closes the connection. CH17–32 (`0x26`, with
+  `WMCRSF_CHAN_EXT`) also expire after 100 ms, but do not keep the connection
+  open.
+* Telemetry, device ping and parameters work as over the serial interface.
+  Source addresses `0xD0`–`0xD2` are reserved for the ESP-NOW slaves.
+* Custom clients outside a browser must send an allowed `Origin` header.
+
 == Multiswitch: switching and lighting on the receiver
 
 `WMMULTISWITCH` works over the normal ELRS link, as an ESP-NOW slave, or over
