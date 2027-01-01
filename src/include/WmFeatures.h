@@ -5,7 +5,7 @@
 namespace WmFeatures
 {
 // The version identifies the WM firmware revision, not the upstream OTA version.
-constexpr uint32_t Version = 10;
+constexpr uint32_t Version = 11;
 
 // These bit assignments are a public diagnostic format. Never renumber or reuse a bit.
 enum class Feature : uint32_t
